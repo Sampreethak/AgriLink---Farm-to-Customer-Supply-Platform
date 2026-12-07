@@ -91,10 +91,14 @@ class ListingCreate(BaseModel):
 
 class OrderCreate(BaseModel):
     buyer_id: str
-    listing_id: int
+    listing_id: Any = 0
     quantity: float
     delivery_address: str
     payment_method: str = "RAZORPAY"
+    crop_name: Optional[str] = None
+    customer_name: Optional[str] = None
+    farmer_name: Optional[str] = None
+    unit_price: Optional[float] = None
     citizen_id: Optional[str] = None
     use_citizen_wallet: bool = False
     assign_rto_vehicle: bool = False
@@ -1376,20 +1380,23 @@ def get_discover_dashboard(buyer_id: str):
 @app.post("/api/v1/orders")
 def create_order(order: OrderCreate):
     import time
-    listing = next((l for l in MOCK_LISTINGS if l["id"] == order.listing_id), None)
-    unit_price = listing["price_per_unit"] if listing else 30.0
-    total = unit_price * order.quantity
+    listing = next((l for l in MOCK_LISTINGS if str(l["id"]) == str(order.listing_id)), None)
+    unit_price = order.unit_price if order.unit_price is not None else (listing["price_per_unit"] if listing else 30.0)
+    total = round(unit_price * order.quantity, 2)
     order_id = f"ORD-SB-{int(time.time())}"
     
     order_record = {
         "order_id": order_id,
         "status": "PAID",
         "buyer_id": order.buyer_id,
+        "customer_name": order.customer_name or "Customer",
+        "farmer_name": order.farmer_name or (listing["farmer_name"] if listing else "Cluster Farm"),
         "listing_id": order.listing_id,
-        "crop_name": listing["crop_name"] if listing else "Produce",
+        "crop_name": order.crop_name or (listing["crop_name"] if listing else "Produce"),
         "quantity": order.quantity,
         "unit_price": unit_price,
         "total_amount": total,
+        "delivery_payout": round(total * 0.14, 2),
         "payment_method": order.payment_method,
         "razorpay_payment_id": f"pay_{int(time.time() * 1000)}",
         "delivery_address": order.delivery_address,

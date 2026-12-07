@@ -369,18 +369,19 @@ class CustomerState extends ChangeNotifier {
       connectTimeout: const Duration(seconds: 5),
     ));
     for (final item in itemsList) {
-      final int? parsedListingId = int.tryParse(item.id);
-      if (parsedListingId != null) {
-        try {
-          await dio.post('/orders', data: {
-            'buyer_id': customerId,
-            'listing_id': parsedListingId,
-            'quantity': item.qty.toDouble(),
-            'delivery_address': deliveryAddress,
-            'payment_method': paymentMethod,
-          });
-        } catch (_) {}
-      }
+      try {
+        await dio.post('/orders', data: {
+          'buyer_id': customerId,
+          'listing_id': int.tryParse(item.id) ?? item.id,
+          'quantity': item.qty.toDouble(),
+          'delivery_address': deliveryAddress,
+          'payment_method': paymentMethod,
+          'crop_name': item.name,
+          'customer_name': name,
+          'farmer_name': item.farmer,
+          'unit_price': item.priceNum,
+        });
+      } catch (_) {}
       try {
         final targetId = item.id.isNotEmpty ? item.id : item.name;
         await recService.recordInteraction(customerId, targetId, "PURCHASE");

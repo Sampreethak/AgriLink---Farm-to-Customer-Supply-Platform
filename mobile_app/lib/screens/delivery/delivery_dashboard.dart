@@ -2,8 +2,10 @@ import '../auth/login_screen.dart';
 import '../../services/auth_service.dart';
 import '../../widgets/role_switcher_tile.dart';
 import '../../services/report_download_service.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../core/colors.dart';
+import '../../core/config.dart';
 import '../../services/platform_state.dart';
 import '../customer/fair_pricing_screen.dart';
 import '../auth/role_selection_screen.dart';
@@ -161,11 +163,14 @@ class JobBoardTab extends StatefulWidget {
 
 class _JobBoardTabState extends State<JobBoardTab> {
   final PlatformState _platformState = PlatformState();
+  List<PlatformOrder> _backendJobs = [];
+  bool _isLoadingJobs = false;
 
   @override
   void initState() {
     super.initState();
     _platformState.addListener(_onPlatformChange);
+    _fetchBackendOrders();
   }
 
   @override
@@ -176,6 +181,58 @@ class _JobBoardTabState extends State<JobBoardTab> {
 
   void _onPlatformChange() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _fetchBackendOrders() async {
+    setState(() => _isLoadingJobs = true);
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+      final res = await dio.get('${AppConfig.baseUrl}/orders');
+      if (res.statusCode == 200 && res.data is Map && res.data['orders'] is List) {
+        final rawList = res.data['orders'] as List;
+        final mapped = rawList.map<PlatformOrder>((o) {
+          final total = (o['total_amount'] as num?)?.toDouble() ?? 0.0;
+          final qty = (o['quantity'] as num?)?.toDouble() ?? 1.0;
+          final unitPrice = (o['unit_price'] as num?)?.toDouble() ?? 30.0;
+          final cropName = o['crop_name']?.toString() ?? 'Fresh Produce';
+          final farmerName = o['farmer_name']?.toString() ?? 'Cluster Farm';
+          return PlatformOrder(
+            orderId: o['order_id']?.toString() ?? 'ORD-LIVE',
+            customerId: o['buyer_id']?.toString() ?? '',
+            customerName: o['customer_name']?.toString() ?? 'Customer',
+            customerEmail: '',
+            deliveryAddress: o['delivery_address']?.toString() ?? 'Bengaluru',
+            paymentMethod: o['payment_method']?.toString() ?? 'RAZORPAY',
+            items: [
+              PlatformOrderItem(
+                id: o['listing_id']?.toString() ?? cropName,
+                cropName: cropName,
+                title: cropName,
+                quantity: qty,
+                pricePerKg: unitPrice,
+                farmerName: farmerName,
+                imageUrl: '',
+              ),
+            ],
+            totalAmount: total,
+            farmerPayout: total * 0.68,
+            aggregatorShare: total * 0.10,
+            deliveryPayout: (o['delivery_payout'] as num?)?.toDouble() ?? (total * 0.14),
+            platformFee: total * 0.08,
+            status: (o['status']?.toString() == 'PAID' || o['status']?.toString() == 'CONFIRMED')
+                ? 'CONFIRMED'
+                : (o['status']?.toString() ?? 'CONFIRMED'),
+            createdAt: DateTime.now(),
+          );
+        }).toList();
+        if (mounted) {
+          setState(() => _backendJobs = mapped);
+        }
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _isLoadingJobs = false);
+    }
   }
 
   @override
@@ -194,27 +251,59 @@ class _JobBoardTabState extends State<JobBoardTab> {
       );
     }
 
-    final liveJobs = _platformState.getDeliveryJobBoard();
+    final localJobs = _platformState.getDeliveryJobBoard();
+    final seenIds = localJobs.map((j) => j.orderId).toSet();
+    final liveJobs = [
+      ..._backendJobs.where((j) => !seenIds.contains(j.orderId)),
+      ...localJobs,
+    ];
 
     if (liveJobs.isEmpty) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
-          children: const [
-            Icon(Icons.check_circle_outline, size: 64, color: Colors.green),
-            SizedBox(height: 12),
-            Text("All delivery trips completed!", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            Text("New orders from customers will appear here automatically.", style: TextStyle(color: Colors.grey, fontSize: 12)),
+          children: [
+            const Icon(Icons.check_circle_outline, size: 64, color: Colors.green),
+            const SizedBox(height: 12),
+            const Text("All delivery trips completed!", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const Text("New orders from customers will appear here automatically.", style: TextStyle(color: Colors.grey, fontSize: 12)),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _isLoadingJobs ? null : _fetchBackendOrders,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: const Text("Refresh Orders"),
+            ),
           ],
         ),
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: liveJobs.length,
-      itemBuilder: (context, index) {
-        final job = liveJobs[index];
+    return RefreshIndicator(
+      onRefresh: _fetchBackendOrders,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: liveJobs.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    "Available Deliveries (${liveJobs.length})",
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isLoadingJobs ? null : _fetchBackendOrders,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: Text(_isLoadingJobs ? "Syncing..." : "Refresh"),
+                  ),
+                ],
+              ),
+            );
+          }
+          final job = liveJobs[index - 1];
         final payout = job.deliveryPayout > 0 ? "₹${job.deliveryPayout.toStringAsFixed(0)}" : "₹250";
         final itemsSummary = "${job.items.length} Produce Item(s) (${job.items.map((i) => i.cropName).join(', ')})";
         final isAssigned = job.status == 'IN_TRANSIT';
@@ -314,6 +403,7 @@ class _JobBoardTabState extends State<JobBoardTab> {
           ),
         );
       },
+      ),
     );
   }
 
