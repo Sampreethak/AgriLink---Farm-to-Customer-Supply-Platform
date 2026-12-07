@@ -15,10 +15,17 @@ except ImportError:
 class DynamicPricingPredictor:
     """
     AgriLink APMC-Linked Dynamic Pricing & Fair Share Engine.
-    Uses the live open-source Mandi Price API (AGMARKNET Karnataka feed) to ingest
-    real-time mandi benchmarks, and feeds them into the trained Random Forest ML model
-    to predict fair consumer prices and calculate transparent 68-10-14-8 value shares.
+    Uses the official data.gov.in AGMARKNET APMC Mandi Live API to ingest
+    real-time mandi benchmarks & price spreads, and feeds them into an online-capable
+    Dynamic Linear Value-Chain Regressor (SGDRegressor with interaction features)
+    to extrapolate cleanly to any live price and calculate transparent 68-10-14-8 value shares.
     """
+    GRADE_SCORE_MAP = {
+        "Grade A+": 1.15,
+        "Grade A": 1.08,
+        "Grade B": 0.95,
+        "Local": 1.02,
+    }
     def __init__(self, model_path=None):
         if model_path is None:
             base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -62,14 +69,18 @@ class DynamicPricingPredictor:
             "is_live_api": False
         }
 
-        # 1. Fetch real-time APMC benchmark from open-source Mandi Price API
+        # 1. Fetch real-time APMC benchmark from official data.gov.in AGMARKNET API
+        apmc_min = None
+        apmc_max = None
         if custom_apmc_modal is not None:
             apmc_modal = float(custom_apmc_modal)
             mandi_meta["source"] = "Custom Override by User"
         elif self.mandi_client:
             mandi_data = self.mandi_client.get_commodity_price(commodity, origin_district)
             apmc_modal = float(mandi_data.get("modal_price_per_kg", 28.0))
-            mandi_meta["source"] = mandi_data.get("source", "Mandi Price API (AGMARKNET)")
+            apmc_min = float(mandi_data.get("min_price_per_kg", apmc_modal))
+            apmc_max = float(mandi_data.get("max_price_per_kg", apmc_modal))
+            mandi_meta["source"] = mandi_data.get("source", "data.gov.in AGMARKNET Live API")
             mandi_meta["market"] = mandi_data.get("market", f"{origin_district} APMC")
             mandi_meta["district"] = mandi_data.get("district", origin_district)
             mandi_meta["arrival_date"] = mandi_data.get("arrival_date", "Latest")
@@ -80,20 +91,24 @@ class DynamicPricingPredictor:
         else:
             apmc_modal = 28.0
 
-        # 2. Predict Fair Consumer Price via trained ML model
+        # 2. Predict Fair Consumer Price via Dynamic Linear Value-Chain Regressor (SGDRegressor)
         if self.payload and "model" in self.payload:
-            input_df = pd.DataFrame([{
-                "commodity": commodity,
-                "variety": variety,
-                "grade": grade,
-                "origin_district": origin_district,
-                "distance_km": float(distance_km),
-                "is_organic": bool(is_organic),
-                "apmc_modal_price_per_kg": float(apmc_modal)
-            }])
+            input_df = self._build_feature_df(
+                commodity=commodity,
+                variety=variety,
+                grade=grade,
+                origin_district=origin_district,
+                distance_km=distance_km,
+                is_organic=is_organic,
+                apmc_modal=apmc_modal,
+            )
             try:
                 pred_price = float(self.payload["model"].predict(input_df)[0])
-                pred_price = max(apmc_modal * 1.05, round(pred_price, 2))
+                # Live APMC market-spread calibration: bounded volatility buffer (0% to +3%)
+                if apmc_min is not None and apmc_max is not None and apmc_modal > 0 and apmc_max > apmc_min:
+                    spread_ratio = min(max((apmc_max - apmc_min) / apmc_modal, 0.0), 0.60)
+                    pred_price = pred_price * (1.0 + 0.05 * spread_ratio)
+                pred_price = max(apmc_modal * 1.10, round(pred_price, 2))
             except Exception as e:
                 print(f"[Warning] ML prediction error: {e}. Using economic heuristic.")
                 pred_price = self._heuristic_price(apmc_modal, grade, is_organic, distance_km)
@@ -110,6 +125,46 @@ class DynamicPricingPredictor:
             grade=grade,
             mandi_meta=mandi_meta
         )
+
+    def _build_feature_df(self, commodity: str, variety: str, grade: str, origin_district: str,
+                          distance_km: float, is_organic: bool, apmc_modal: float) -> pd.DataFrame:
+        grade_score = float(self.GRADE_SCORE_MAP.get(grade, 1.05))
+        organic_flag = 1.0 if is_organic else 0.0
+        apmc = float(apmc_modal)
+        return pd.DataFrame([{
+            "commodity": commodity,
+            "variety": variety,
+            "grade": grade,
+            "origin_district": origin_district,
+            "distance_km": float(distance_km),
+            "is_organic": bool(is_organic),
+            "apmc_modal_price_per_kg": apmc,
+            "grade_score": grade_score,
+            "apmc_x_grade": apmc * grade_score,
+            "apmc_x_organic": apmc * organic_flag,
+            "apmc_x_grade_organic": apmc * grade_score * organic_flag,
+        }])
+
+    def online_update(self, commodity: str, actual_fair_price: float, apmc_modal: float,
+                      variety: str = "Hybrid / Nati", grade: str = "Grade A",
+                      origin_district: str = "Mandya", distance_km: float = 85.0,
+                      is_organic: bool = False) -> bool:
+        """Incrementally updates the SGDRegressor with a new live market observation."""
+        if not self.payload or "model" not in self.payload:
+            return False
+        pipeline = self.payload["model"]
+        preprocessor = pipeline.named_steps.get("preprocessor")
+        regressor = pipeline.named_steps.get("regressor")
+        if preprocessor is None or not hasattr(regressor, "partial_fit"):
+            return False
+        input_df = self._build_feature_df(
+            commodity=commodity, variety=variety, grade=grade,
+            origin_district=origin_district, distance_km=distance_km,
+            is_organic=is_organic, apmc_modal=apmc_modal,
+        )
+        X_trans = preprocessor.transform(input_df)
+        regressor.partial_fit(X_trans, np.array([float(actual_fair_price)]))
+        return True
 
     def _heuristic_price(self, apmc_modal: float, grade: str, is_organic: bool, distance_km: float) -> float:
         grade_mult = 1.15 if grade == "Grade A+" else (1.08 if grade == "Grade A" else 0.95)

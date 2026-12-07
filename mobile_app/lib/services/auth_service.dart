@@ -682,17 +682,20 @@ class AuthService {
           metadata['phone']?.toString() ??
           '';
 
-      // 3. Check if target role was selected right before Google OAuth redirect
+      // 3. Check if target role was selected during fresh Google OAuth registration
       final targetGoogleRole = await _storageService.getTargetGoogleRole();
 
-      // 4. Resolve the definitive role (targetGoogleRole takes precedence for fresh logins!)
-      final rawRole = normalizeRole(
-        targetGoogleRole ??
-        rdsProfile?['role']?.toString() ??
-        profileRow?['user_role']?.toString() ??
-        metadata['role']?.toString() ??
-        'customer',
-      );
+      // 4. Enforce existing registered role: never overwrite an already-registered
+      //    account's role at login time. Only use targetGoogleRole for brand-new accounts.
+      final existingRole = (rdsProfile?['role']?.toString().trim().isNotEmpty == true)
+          ? rdsProfile!['role'].toString()
+          : (profileRow?['user_role']?.toString().trim().isNotEmpty == true)
+              ? profileRow!['user_role'].toString()
+              : (metadata['role']?.toString().trim().isNotEmpty == true)
+                  ? metadata['role'].toString()
+                  : null;
+
+      final rawRole = normalizeRole(existingRole ?? targetGoogleRole ?? 'customer');
 
       // Consume the stored target role once used
       if (targetGoogleRole != null) {
@@ -770,5 +773,85 @@ class AuthService {
       if (fallbackRole == 'customer') CustomerState().setProfile(fallbackUser);
       return fallbackUser;
     }
+  }
+
+  // ─────────────────────────────────────────────
+  // CHANGE ROLE FROM DASHBOARD SETTINGS
+  // Persists the new role to AWS RDS, Supabase, and local session state.
+  // ─────────────────────────────────────────────
+  Future<AppUserModel> changeUserRole(String newRole) async {
+    final normalizedNewRole = normalizeRole(newRole);
+    final current = PlatformState().currentUser;
+
+    final String userId = current?.id ?? (await _storageService.getUserId()) ?? 'usr-${DateTime.now().millisecondsSinceEpoch}';
+    final String email = current?.email ?? (await _storageService.getSavedEmail()) ?? '';
+    final String fullName = current?.fullName ?? (await _storageService.getUserName()) ?? 'AgriLink Member';
+    final String phone = current?.phone ?? (await _storageService.getUserPhone()) ?? '';
+    final String region = current?.region ?? 'Bengaluru / Mandya Corridor';
+    final String newCustomerType = _defaultCustomerType(normalizedNewRole);
+
+    if (email.isNotEmpty) {
+      try {
+        final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+        await dio.post(
+          '${AppConfig.baseUrl}/auth/update-role',
+          data: {
+            'email': email,
+            'role': normalizedNewRole.toUpperCase(),
+            'user_id': userId,
+          },
+        );
+      } catch (e) {
+        debugPrint('[changeUserRole AWS RDS error]: $e');
+      }
+    }
+
+    try {
+      await _supabase.from('profiles').upsert({
+        'id': userId,
+        'user_id': userId,
+        'full_name': fullName,
+        'email': email,
+        'phone': phone,
+        'user_role': normalizedNewRole.toUpperCase(),
+        'location': region,
+      });
+    } catch (_) {}
+
+    try {
+      if (_supabase.auth.currentUser != null) {
+        await _supabase.auth.updateUser(
+          UserAttributes(data: {
+            'role': normalizedNewRole,
+            'customer_type': newCustomerType,
+          }),
+        );
+      }
+    } catch (_) {}
+
+    final updatedUser = AppUserModel(
+      id: userId,
+      email: email,
+      fullName: fullName,
+      role: normalizedNewRole,
+      customerType: newCustomerType,
+      region: region,
+      phone: phone,
+    );
+
+    UserRegistry.registerUser(updatedUser);
+    await _storageService.saveUserData(
+      name: fullName,
+      phone: phone,
+      role: normalizedNewRole,
+      id: userId,
+    );
+
+    PlatformState().setCurrentUser(updatedUser);
+    if (normalizedNewRole == 'customer') {
+      CustomerState().setProfile(updatedUser);
+    }
+
+    return updatedUser;
   }
 }

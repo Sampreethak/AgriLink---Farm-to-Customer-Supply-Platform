@@ -1,5 +1,6 @@
 import '../auth/login_screen.dart';
 import '../../services/auth_service.dart';
+import '../../widgets/role_switcher_tile.dart';
 import '../../services/report_download_service.dart';
 import 'package:flutter/material.dart';
 import '../../core/colors.dart';
@@ -99,6 +100,18 @@ class _DeliveryDashboardState extends State<DeliveryDashboard> {
                 },
               ),
             ],
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: 'Settings & Change Role',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const DashboardSettingsScreen(dashboardName: 'Delivery'),
+                ),
+              );
+            },
           ),
           IconButton(
             icon: const Icon(Icons.logout),

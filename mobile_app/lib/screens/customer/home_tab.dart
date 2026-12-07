@@ -30,6 +30,11 @@ class _HomeTabState extends State<HomeTab> {
   String customerType = "Individual Customer";
   String searchQuery = "";
   String selectedCategory = "All"; // Active category filter
+  String _sortBy = "default"; // default | price_asc | price_desc | rating_desc
+  double? _maxPrice;
+  double _minRating = 0.0;
+  bool _inStockOnly = false;
+  bool _organicOnly = false;
   final TextEditingController _searchController = TextEditingController();
   final ProductService _productService = ProductService();
   final RecommendationService _recService = RecommendationService();
@@ -401,17 +406,44 @@ class _HomeTabState extends State<HomeTab> {
 
   @override
   Widget build(BuildContext context) {
-    // Filter products based on active Search Query (crop, title, or farmer) AND Selected Category Icon
+    // Filter products based on active Search Query, Category, and Manual Filters
     final q = searchQuery.trim().toLowerCase();
     final filteredProducts = _allProducts.where((product) {
+      final name = product['name'].toString().toLowerCase();
+      final cropName = (product['crop_name'] ?? '').toString().toLowerCase();
+      final farmer = (product['farmer'] ?? '').toString().toLowerCase();
       final matchesSearch = q.isEmpty ||
-          product['name'].toString().toLowerCase().contains(q) ||
-          (product['crop_name'] ?? '').toString().toLowerCase().contains(q) ||
-          (product['farmer'] ?? '').toString().toLowerCase().contains(q);
+          name.contains(q) ||
+          cropName.contains(q) ||
+          farmer.contains(q);
       final matchesCategory = selectedCategory == "All" ||
           product['category'].toString().toLowerCase() == selectedCategory.toLowerCase();
-      return matchesSearch && matchesCategory;
+      final priceVal = _parsePrice(product['price']);
+      final matchesPrice = _maxPrice == null || priceVal <= _maxPrice!;
+      final ratingVal = double.tryParse((product['rating'] ?? '0').toString()) ?? 0.0;
+      final matchesRating = ratingVal >= _minRating;
+      final inStock = product['in_stock'] ?? true;
+      final matchesStock = !_inStockOnly || inStock == true;
+      final matchesOrganic = !_organicOnly || name.contains('organic');
+      return matchesSearch &&
+          matchesCategory &&
+          matchesPrice &&
+          matchesRating &&
+          matchesStock &&
+          matchesOrganic;
     }).toList();
+
+    if (_sortBy == 'price_asc') {
+      filteredProducts.sort((a, b) => _parsePrice(a['price']).compareTo(_parsePrice(b['price'])));
+    } else if (_sortBy == 'price_desc') {
+      filteredProducts.sort((a, b) => _parsePrice(b['price']).compareTo(_parsePrice(a['price'])));
+    } else if (_sortBy == 'rating_desc') {
+      filteredProducts.sort((a, b) {
+        final rA = double.tryParse((a['rating'] ?? '0').toString()) ?? 0.0;
+        final rB = double.tryParse((b['rating'] ?? '0').toString()) ?? 0.0;
+        return rB.compareTo(rA);
+      });
+    }
 
     final totalCartCount = _customerState.cartCount;
 
@@ -536,16 +568,83 @@ class _HomeTabState extends State<HomeTab> {
             ),
             const SizedBox(height: 18),
 
-            // Search Bar
-            VoiceInputField(
-              controller: _searchController,
-              hintText: "Search organic produce & crops...",
-              prefixIcon: Icons.search,
-              onChanged: (val) {
-                setState(() {
-                  searchQuery = val;
-                });
-              },
+            // Search Bar + Manual Filter Button
+            Row(
+              children: [
+                Expanded(
+                  child: VoiceInputField(
+                    controller: _searchController,
+                    hintText: "Search organic produce & crops...",
+                    prefixIcon: Icons.search,
+                    onChanged: (val) {
+                      setState(() {
+                        searchQuery = val;
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                InkWell(
+                  onTap: _showFilterSheet,
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    height: 52,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: _hasActiveFilters ? AppColors.lightGreenPrimary : AppColors.creamSurface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: _hasActiveFilters ? AppColors.lightGreenPrimary : AppColors.creamBorder,
+                      ),
+                    ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      clipBehavior: Clip.none,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.tune_rounded,
+                              color: _hasActiveFilters ? Colors.white : AppColors.lightGreenPrimary,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              "Filter",
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: _hasActiveFilters ? Colors.white : AppColors.text,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_activeFilterCount > 0)
+                          Positioned(
+                            right: -8,
+                            top: -6,
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: const BoxDecoration(
+                                color: AppColors.accentOrange,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Text(
+                                "$_activeFilterCount",
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 22),
 
@@ -563,10 +662,338 @@ class _HomeTabState extends State<HomeTab> {
     );
   }
 
-  Widget _buildIndividualCustomerView(List<Map<String, dynamic>> products) {
+  bool get _hasActiveFilters =>
+      selectedCategory != "All" ||
+      _sortBy != "default" ||
+      _maxPrice != null ||
+      _minRating > 0.0 ||
+      _inStockOnly ||
+      _organicOnly;
+
+  int get _activeFilterCount {
+    int count = 0;
+    if (selectedCategory != "All") count++;
+    if (_sortBy != "default") count++;
+    if (_maxPrice != null) count++;
+    if (_minRating > 0.0) count++;
+    if (_inStockOnly) count++;
+    if (_organicOnly) count++;
+    return count;
+  }
+
+  double _parsePrice(dynamic priceValue) {
+    final raw = (priceValue ?? '0').toString();
+    final match = RegExp(r'[\d.]+').firstMatch(raw);
+    return double.tryParse(match?.group(0) ?? '0') ?? 0.0;
+  }
+
+  void _resetFilters() {
+    setState(() {
+      selectedCategory = "All";
+      _sortBy = "default";
+      _maxPrice = null;
+      _minRating = 0.0;
+      _inStockOnly = false;
+      _organicOnly = false;
+    });
+  }
+
+  void _showFilterSheet() {
+    String tempCategory = selectedCategory;
+    String tempSortBy = _sortBy;
+    double? tempMaxPrice = _maxPrice;
+    double tempMinRating = _minRating;
+    bool tempInStockOnly = _inStockOnly;
+    bool tempOrganicOnly = _organicOnly;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                16,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          "Filter & Sort Produce",
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.text),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setModalState(() {
+                              tempCategory = "All";
+                              tempSortBy = "default";
+                              tempMaxPrice = null;
+                              tempMinRating = 0.0;
+                              tempInStockOnly = false;
+                              tempOrganicOnly = false;
+                            });
+                          },
+                          child: const Text("Reset", style: TextStyle(color: AppColors.accentOrange)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    const Text("Category", style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _categories.map((cat) {
+                        final title = cat['title']!;
+                        final selected = tempCategory.toLowerCase() == title.toLowerCase();
+                        return ChoiceChip(
+                          label: Text(title),
+                          selected: selected,
+                          selectedColor: AppColors.mintLight,
+                          labelStyle: TextStyle(
+                            color: selected ? AppColors.lightGreenPrimary : AppColors.text,
+                            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                          ),
+                          onSelected: (_) => setModalState(() => tempCategory = title),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text("Sort By", style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ('default', 'Default'),
+                        ('price_asc', 'Price: Low to High'),
+                        ('price_desc', 'Price: High to Low'),
+                        ('rating_desc', 'Top Rated'),
+                      ].map((opt) {
+                        final selected = tempSortBy == opt.$1;
+                        return ChoiceChip(
+                          label: Text(opt.$2),
+                          selected: selected,
+                          selectedColor: AppColors.mintLight,
+                          labelStyle: TextStyle(
+                            color: selected ? AppColors.lightGreenPrimary : AppColors.text,
+                            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                          ),
+                          onSelected: (_) => setModalState(() => tempSortBy = opt.$1),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text("Max Price (₹/kg)", style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
+                        Text(
+                          tempMaxPrice == null ? "Any" : "Up to ₹${tempMaxPrice!.round()}/kg",
+                          style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.lightGreenPrimary),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: tempMaxPrice ?? 500.0,
+                      min: 10.0,
+                      max: 500.0,
+                      divisions: 49,
+                      activeColor: AppColors.lightGreenPrimary,
+                      onChanged: (val) {
+                        setModalState(() {
+                          tempMaxPrice = val >= 500.0 ? null : val;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    const Text("Minimum Rating", style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        (0.0, 'Any'),
+                        (4.0, '4.0+ ★'),
+                        (4.5, '4.5+ ★'),
+                      ].map((opt) {
+                        final selected = tempMinRating == opt.$1;
+                        return ChoiceChip(
+                          label: Text(opt.$2),
+                          selected: selected,
+                          selectedColor: AppColors.mintLight,
+                          labelStyle: TextStyle(
+                            color: selected ? AppColors.lightGreenPrimary : AppColors.text,
+                            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                          ),
+                          onSelected: (_) => setModalState(() => tempMinRating = opt.$1),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text("In Stock Only", style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                      value: tempInStockOnly,
+                      activeThumbColor: AppColors.lightGreenPrimary,
+                      onChanged: (val) => setModalState(() => tempInStockOnly = val),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text("Organic Produce Only", style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                      value: tempOrganicOnly,
+                      activeThumbColor: AppColors.lightGreenPrimary,
+                      onChanged: (val) => setModalState(() => tempOrganicOnly = val),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.lightGreenPrimary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            selectedCategory = tempCategory;
+                            _sortBy = tempSortBy;
+                            _maxPrice = tempMaxPrice;
+                            _minRating = tempMinRating;
+                            _inStockOnly = tempInStockOnly;
+                            _organicOnly = tempOrganicOnly;
+                          });
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text("Apply Filters", style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildProduceListSection(List<Map<String, dynamic>> products) {
+    final bool isSearchingOrFiltering = searchQuery.trim().isNotEmpty || _hasActiveFilters;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                searchQuery.trim().isNotEmpty
+                    ? "Search Results (${products.length})"
+                    : (selectedCategory != "All"
+                        ? "$selectedCategory Produce (${products.length})"
+                        : (_hasActiveFilters ? "Filtered Produce (${products.length})" : "Fresh Farm Produce")),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.text),
+              ),
+            ),
+            if (isSearchingOrFiltering && _hasActiveFilters)
+              TextButton(
+                onPressed: _resetFilters,
+                child: const Text("Clear Filters", style: TextStyle(fontSize: 12, color: AppColors.accentOrange)),
+              ),
+            TextButton.icon(
+              onPressed: _loadProducts,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: const Text("Refresh", style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_isLoadingProducts)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 30),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (products.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            child: Center(
+              child: Column(
+                children: [
+                  const Icon(Icons.search_off, size: 48, color: Colors.grey),
+                  const SizedBox(height: 8),
+                  Text(
+                    "No produce found for category \"$selectedCategory\"${searchQuery.isNotEmpty ? ' matching "$searchQuery"' : ''}",
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                  if (_hasActiveFilters) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton(
+                      onPressed: _resetFilters,
+                      child: const Text("Reset Filters"),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          )
+        else
+          Column(
+            children: products.map((prod) {
+              final qty = _customerState.getQuantity(prod['name']);
+              return ProductCard(
+                productName: prod['name'],
+                price: prod['price'],
+                imageUrl: prod['imageUrl'] ?? '',
+                rating: prod['rating'],
+                reviews: prod['reviews'],
+                farmerName: prod['farmer'] ?? 'Ramesh Kumar',
+                inStock: prod['in_stock'] ?? true,
+                quantityInCart: qty,
+                onTap: () => _navigateToDetails(prod),
+                onAdd: () => _updateCartItem(prod, 1),
+                onMinus: () => _updateCartItem(prod, -1),
+              );
+            }).toList(),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildIndividualCustomerView(List<Map<String, dynamic>> products) {
+    final bool prioritizeResults = searchQuery.trim().isNotEmpty || _hasActiveFilters;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (prioritizeResults) ...[
+          _buildProduceListSection(products),
+          const SizedBox(height: 25),
+        ],
         // ---------------------------------------------------------------------
         // ⚖️ SECTION: FAIR PRICING & 4-WAY PAYOUT ACCESS
         // ---------------------------------------------------------------------
@@ -762,65 +1189,9 @@ class _HomeTabState extends State<HomeTab> {
         ],
 
         // ---------------------------------------------------------------------
-        // 🌽 SECTION 3: ALL CROP LISTINGS (Category & Search Filtered)
+        // 🌽 SECTION 3: ALL CROP LISTINGS (Shown at bottom when not searching/filtering)
         // ---------------------------------------------------------------------
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              selectedCategory != "All"
-                  ? "$selectedCategory Produce"
-                  : (searchQuery.isNotEmpty ? "Search Results" : "Fresh Farm Produce"),
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.text),
-            ),
-            TextButton.icon(
-              onPressed: _loadProducts,
-              icon: const Icon(Icons.refresh, size: 16),
-              label: const Text("Refresh", style: TextStyle(fontSize: 12)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (_isLoadingProducts)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 30),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (products.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Center(
-              child: Column(
-                children: [
-                  const Icon(Icons.search_off, size: 48, color: Colors.grey),
-                  const SizedBox(height: 8),
-                  Text(
-                    "No produce found for category \"$selectedCategory\"${searchQuery.isNotEmpty ? ' matching "$searchQuery"' : ''}",
-                    style: const TextStyle(color: Colors.grey),
-                  ),
-                ],
-              ),
-            ),
-          )
-        else
-          Column(
-            children: products.map((prod) {
-              final qty = _customerState.getQuantity(prod['name']);
-              return ProductCard(
-                productName: prod['name'],
-                price: prod['price'],
-                imageUrl: prod['imageUrl'] ?? '',
-                rating: prod['rating'],
-                reviews: prod['reviews'],
-                farmerName: prod['farmer'] ?? 'Ramesh Kumar',
-                inStock: prod['in_stock'] ?? true,
-                quantityInCart: qty,
-                onTap: () => _navigateToDetails(prod),
-                onAdd: () => _updateCartItem(prod, 1),
-                onMinus: () => _updateCartItem(prod, -1),
-              );
-            }).toList(),
-          ),
+        if (!prioritizeResults) _buildProduceListSection(products),
       ],
     );
   }

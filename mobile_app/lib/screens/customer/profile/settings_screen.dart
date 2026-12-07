@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../widgets/role_switcher_tile.dart';
 
 class CustomerSettingsScreen extends StatefulWidget {
   const CustomerSettingsScreen({super.key});
@@ -35,6 +36,10 @@ class _CustomerSettingsScreenState
               });
             },
           ),
+
+          const RoleSwitcherTile(),
+
+          const Divider(),
 
           const ListTile(
             leading: Icon(Icons.lock),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../widgets/role_switcher_tile.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -49,6 +50,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               });
             },
           ),
+
+          const Divider(),
+
+          const RoleSwitcherTile(),
 
           const Divider(),
 

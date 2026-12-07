@@ -8,11 +8,10 @@ from typing import Dict, Any, Optional
 
 class MandiApiClient:
     """
-    Official data.gov.in AGMARKNET APMC Mandi Live Price Client (with keyless fallback).
+    Official data.gov.in AGMARKNET APMC Mandi Live Price Client.
     Resource: https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070
     """
     DATA_GOV_URL = "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
-    FALLBACK_API_URL = "https://mandi-api.onrender.com/v1"
     
     # Aliases mapping AgriLink standard commodities to Mandi API commodity strings
     COMMODITY_ALIASES = {
@@ -116,53 +115,32 @@ class MandiApiClient:
         return []
 
     def fetch_karnataka_prices(self, force_refresh: bool = False) -> Dict[str, Any]:
-        """Fetches latest APMC market prices from data.gov.in (Karnataka first, then All-India), with keyless fallback."""
+        """Fetches latest APMC market prices from official data.gov.in (Karnataka first, then All-India) using DATA_GOV_APMC_API_KEY."""
         now = time.time()
         if not force_refresh and self._cached_data and (now - self._cache_timestamp < self.cache_ttl):
             return self._cached_data
 
-        # 1. Primary: Official data.gov.in AGMARKNET API with API Key
-        if self.api_key:
-            try:
-                records = self._fetch_from_data_gov("Karnataka")
-                if not records:
-                    # Fallback within data.gov.in to All-India live daily batch if Karnataka hasn't reported yet today
-                    records = self._fetch_from_data_gov(None)
-                if records:
-                    normalized = {
-                        "success": True,
-                        "source": "data.gov.in AGMARKNET Live API",
-                        "data": records,
-                    }
-                    self._cached_data = normalized
-                    self._cache_timestamp = now
-                    print(f"[OK] Fetched {len(records)} live APMC records from data.gov.in AGMARKNET API.")
-                    return normalized
-            except Exception as e:
-                print(f"[Warning] data.gov.in APMC API error: {e}. Trying fallback feed.")
-
-        # 2. Secondary: Keyless Mandi Price API fallback
-        url = f"{self.FALLBACK_API_URL}/prices?state=Karnataka"
-        req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "AgriLink-DynamicPricing/1.0",
-                "Accept": "application/json"
-            }
-        )
+        if not self.api_key:
+            print("[Warning] DATA_GOV_APMC_API_KEY not configured. Using cached/baseline APMC data.")
+            return self._cached_data or {"success": False, "data": []}
 
         try:
-            with urllib.request.urlopen(req, timeout=12) as response:
-                if response.status == 200:
-                    payload = json.loads(response.read().decode("utf-8"))
-                    if payload.get("success") and "data" in payload:
-                        payload.setdefault("source", "Mandi Price API (AGMARKNET Karnataka Feed)")
-                        self._cached_data = payload
-                        self._cache_timestamp = now
-                        print(f"[OK] Fetched {len(payload['data'])} live APMC records from fallback Mandi API.")
-                        return payload
+            records = self._fetch_from_data_gov("Karnataka")
+            if not records:
+                # Fallback within data.gov.in to All-India live daily batch if Karnataka hasn't reported yet today
+                records = self._fetch_from_data_gov(None)
+            if records:
+                normalized = {
+                    "success": True,
+                    "source": "data.gov.in AGMARKNET Live API",
+                    "data": records,
+                }
+                self._cached_data = normalized
+                self._cache_timestamp = now
+                print(f"[OK] Fetched {len(records)} live APMC records from data.gov.in AGMARKNET API.")
+                return normalized
         except Exception as e:
-            print(f"[Warning] Mandi Price API live fetch error: {e}. Using cached/fallback APMC data.")
+            print(f"[Warning] data.gov.in APMC API error: {e}. Using cached/baseline APMC data.")
 
         return self._cached_data or {"success": False, "data": []}
 

@@ -5,9 +5,30 @@ import numpy as np
 from sklearn.pipeline import Pipeline
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import SGDRegressor
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_absolute_error, r2_score
+
+GRADE_SCORE_MAP = {
+    "Grade A+": 1.15,
+    "Grade A": 1.08,
+    "Grade B": 0.95,
+    "Local": 1.02,
+}
+
+
+def engineer_dynamic_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Adds multiplicative value-chain interaction features so linear/online models extrapolate to any live APMC price."""
+    out = df.copy()
+    apmc = out["apmc_modal_price_per_kg"].astype(float)
+    grade_score = out["grade"].map(GRADE_SCORE_MAP).fillna(1.05).astype(float)
+    organic_flag = out["is_organic"].astype(float)
+
+    out["grade_score"] = grade_score
+    out["apmc_x_grade"] = apmc * grade_score
+    out["apmc_x_organic"] = apmc * organic_flag
+    out["apmc_x_grade_organic"] = apmc * grade_score * organic_flag
+    return out
 
 def train_pricing_engine():
     base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -51,14 +72,19 @@ def train_pricing_engine():
     print(f"[2/4] Training Dataset Prepared: {n} records across {df['commodity'].nunique()} commodities.")
 
     feature_cols = [
-        "commodity", "variety", "grade", "origin_district", 
-        "distance_km", "is_organic", "apmc_modal_price_per_kg"
+        "commodity", "variety", "grade", "origin_district",
+        "distance_km", "is_organic", "apmc_modal_price_per_kg",
+        "grade_score", "apmc_x_grade", "apmc_x_organic", "apmc_x_grade_organic",
     ]
-    X = df[feature_cols]
-    y = df["fair_consumer_price_per_kg"]
+    df_feat = engineer_dynamic_features(df)
+    X = df_feat[feature_cols]
+    y = df_feat["fair_consumer_price_per_kg"]
 
     categorical_cols = ["commodity", "variety", "grade", "origin_district"]
-    numeric_cols = ["distance_km", "is_organic", "apmc_modal_price_per_kg"]
+    numeric_cols = [
+        "distance_km", "is_organic", "apmc_modal_price_per_kg",
+        "grade_score", "apmc_x_grade", "apmc_x_organic", "apmc_x_grade_organic",
+    ]
 
     preprocessor = ColumnTransformer(
         transformers=[
@@ -67,21 +93,26 @@ def train_pricing_engine():
         ]
     )
 
-    rf_model = RandomForestRegressor(
-        n_estimators=60,
-        max_depth=16,
+    # SGDRegressor (online-capable, linearly extrapolatable to any live/unseen APMC price)
+    sgd_model = SGDRegressor(
+        loss="squared_error",
+        penalty="l2",
+        alpha=0.0005,
+        learning_rate="adaptive",
+        eta0=0.01,
+        max_iter=3000,
+        tol=1e-5,
         random_state=42,
-        n_jobs=-1
     )
 
     pipeline = Pipeline(steps=[
         ("preprocessor", preprocessor),
-        ("regressor", rf_model)
+        ("regressor", sgd_model)
     ])
 
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.15, random_state=42)
     
-    print("[3/4] Training Random Forest Regressor Pipeline...")
+    print("[3/4] Training Dynamic Online Linear Value-Chain Regressor (SGDRegressor)...")
     pipeline.fit(X_train, y_train)
 
     y_pred = pipeline.predict(X_test)
@@ -97,7 +128,7 @@ def train_pricing_engine():
         "feature_names": feature_cols,
         "latest_apmc_benchmarks": latest_benchmarks,
         "metrics": {"mae": mae, "r2": r2},
-        "model_type": "RandomForestRegressor Pipeline (scikit-learn 1.9+ native)"
+        "model_type": "Dynamic Online Linear Value-Chain Regressor (SGDRegressor + Interaction Features)"
     }
 
     print(f"[4/4] Saving production-ready ML model to {output_model_path}...")

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/colors.dart';
 import '../../services/platform_state.dart';
 import '../customer/fair_pricing_screen.dart';
+import '../../widgets/role_switcher_tile.dart';
 import '../auth/role_selection_screen.dart';
 import '../common/persona_chat_screen.dart';
 import '../../services/translation_service.dart';
@@ -77,6 +78,18 @@ class _AggregatorDashboardState extends State<AggregatorDashboard> {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const FairPricingScreen()),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: 'Settings & Change Role',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const DashboardSettingsScreen(dashboardName: 'Aggregator'),
+                ),
               );
             },
           ),
