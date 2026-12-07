@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/colors.dart';
 import '../../../core/validators.dart';
 import '../../../services/product_service.dart';
+import '../../../services/pricing_service.dart';
 import '../../../services/platform_state.dart';
 import '../../../widgets/common/primary_button.dart';
 import '../../../widgets/form/custom_upload_title.dart';
@@ -24,12 +25,16 @@ class _AddProductScreenState extends State<AddProductScreen> {
   String _selectedCategory = "Vegetables";
   String _selectedUnit = "Kg";
   String _selectedGrade = "Grade A";
+  String _pricingMode = "custom"; // "custom" | "apmc"
+  bool _isFetchingApmc = false;
+  Map<String, dynamic>? _apmcQuote;
   bool _isOrganic = true;
   bool _available = true;
   String? _uploadedImageUrl;
   bool _isLoading = false;
 
   final ProductService _productService = ProductService();
+  final PricingService _pricingService = PricingService();
 
   @override
   void dispose() {
@@ -39,6 +44,51 @@ class _AddProductScreenState extends State<AddProductScreen> {
     _descriptionController.dispose();
     _locationController.dispose();
     super.dispose();
+  }
+
+  double _unitMultiplier(String unit) {
+    switch (unit.toLowerCase()) {
+      case 'quintal':
+        return 100.0;
+      case 'ton':
+        return 1000.0;
+      default:
+        return 1.0;
+    }
+  }
+
+  Future<void> _fetchApmcPrice() async {
+    final cropName = _nameController.text.trim();
+    if (cropName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Enter a Crop Name first to fetch live APMC pricing."),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isFetchingApmc = true);
+    try {
+      final district = _locationController.text.split(',').first.trim();
+      final res = await _pricingService.calculateFairShare(
+        commodity: cropName,
+        grade: _selectedGrade,
+        originDistrict: district.isNotEmpty ? district : 'Mandya',
+        isOrganic: _isOrganic,
+      );
+      if (res != null && mounted) {
+        final perKg = (res['predicted_fair_consumer_price_per_kg'] as num?)?.toDouble() ?? 30.0;
+        final scaled = perKg * _unitMultiplier(_selectedUnit);
+        setState(() {
+          _apmcQuote = res;
+          _priceController.text = scaled.toStringAsFixed(2);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _isFetchingApmc = false);
+    }
   }
 
   Future<void> _handleSaveProduct() async {
@@ -179,17 +229,89 @@ class _AddProductScreenState extends State<AddProductScreen> {
               ),
               const SizedBox(height: 14),
 
+              const Text(
+                "Pricing Option",
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.edit, size: 16),
+                          SizedBox(width: 6),
+                          Text("My Own Price"),
+                        ],
+                      ),
+                      selected: _pricingMode == "custom",
+                      selectedColor: AppColors.mintLight,
+                      labelStyle: TextStyle(
+                        color: _pricingMode == "custom" ? AppColors.lightGreenPrimary : AppColors.text,
+                        fontWeight: _pricingMode == "custom" ? FontWeight.bold : FontWeight.normal,
+                      ),
+                      onSelected: (_) {
+                        setState(() => _pricingMode = "custom");
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.auto_graph, size: 16),
+                          SizedBox(width: 6),
+                          Text("APMC Live Price"),
+                        ],
+                      ),
+                      selected: _pricingMode == "apmc",
+                      selectedColor: AppColors.mintLight,
+                      labelStyle: TextStyle(
+                        color: _pricingMode == "apmc" ? AppColors.lightGreenPrimary : AppColors.text,
+                        fontWeight: _pricingMode == "apmc" ? FontWeight.bold : FontWeight.normal,
+                      ),
+                      onSelected: (_) {
+                        setState(() => _pricingMode = "apmc");
+                        _fetchApmcPrice();
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
               Row(
                 children: [
                   Expanded(
                     flex: 2,
                     child: TextFormField(
                       controller: _priceController,
+                      readOnly: _pricingMode == "apmc",
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       validator: (val) => Validators.validatePriceOrQuantity(val, label: "Price"),
-                      decoration: const InputDecoration(
-                        labelText: "Price (₹)",
-                        prefixIcon: Icon(Icons.currency_rupee),
+                      decoration: InputDecoration(
+                        labelText: _pricingMode == "apmc" ? "APMC Fair Price (₹)" : "Your Price (₹)",
+                        prefixIcon: const Icon(Icons.currency_rupee),
+                        suffixIcon: _pricingMode == "apmc"
+                            ? (_isFetchingApmc
+                                ? const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    ),
+                                  )
+                                : IconButton(
+                                    icon: const Icon(Icons.refresh, color: AppColors.lightGreenPrimary),
+                                    tooltip: "Refresh APMC Price",
+                                    onPressed: _fetchApmcPrice,
+                                  ))
+                            : null,
                       ),
                     ),
                   ),
@@ -208,12 +330,41 @@ class _AddProductScreenState extends State<AddProductScreen> {
                         DropdownMenuItem(value: "Dozen", child: Text("Dozen")),
                       ],
                       onChanged: (val) {
-                        if (val != null) setState(() => _selectedUnit = val);
+                        if (val != null) {
+                          setState(() => _selectedUnit = val);
+                          if (_pricingMode == "apmc") _fetchApmcPrice();
+                        }
                       },
                     ),
                   ),
                 ],
               ),
+              if (_pricingMode == "apmc" && _apmcQuote != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.mintLight.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.lightGreenPrimary.withValues(alpha: 0.4)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "APMC Oracle: ${_apmcQuote!['apmc_market_name'] ?? 'Mandya APMC'} (${_apmcQuote!['pricing_source'] ?? 'Live API'})",
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.lightGreenPrimary),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        "Mandi Modal: ₹${_apmcQuote!['apmc_mandi_benchmark_per_kg']}/kg  •  Fair Consumer Price: ₹${_apmcQuote!['predicted_fair_consumer_price_per_kg']}/kg  •  Your 68% Payout: ₹${_apmcQuote!['fair_share_breakdown']?['farmer']?['payout_per_kg'] ?? '-'}/kg",
+                        style: const TextStyle(fontSize: 11.5, color: AppColors.text),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
 
               Row(
@@ -242,7 +393,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
                         DropdownMenuItem(value: "Grade B", child: Text("Grade B (Commercial)")),
                       ],
                       onChanged: (val) {
-                        if (val != null) setState(() => _selectedGrade = val);
+                        if (val != null) {
+                          setState(() => _selectedGrade = val);
+                          if (_pricingMode == "apmc") _fetchApmcPrice();
+                        }
                       },
                     ),
                   ),
@@ -276,7 +430,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
                 activeThumbColor: AppColors.primaryGreen,
                 title: const Text("Certified Organic / Zero Chemical"),
                 subtitle: const Text("Qualifies for +15% organic premium pricing"),
-                onChanged: (val) => setState(() => _isOrganic = val),
+                onChanged: (val) {
+                  setState(() => _isOrganic = val);
+                  if (_pricingMode == "apmc") _fetchApmcPrice();
+                },
               ),
 
               SwitchListTile(
