@@ -783,11 +783,11 @@ class AuthService {
     final normalizedNewRole = normalizeRole(newRole);
     final current = PlatformState().currentUser;
 
-    final String userId = current?.id ?? (await _storageService.getUserId()) ?? 'usr-${DateTime.now().millisecondsSinceEpoch}';
-    final String email = current?.email ?? (await _storageService.getSavedEmail()) ?? '';
-    final String fullName = current?.fullName ?? (await _storageService.getUserName()) ?? 'AgriLink Member';
-    final String phone = current?.phone ?? (await _storageService.getUserPhone()) ?? '';
-    final String region = current?.region ?? 'Bengaluru / Mandya Corridor';
+    final String userId = current.id;
+    final String email = current.email;
+    final String fullName = current.fullName;
+    final String phone = current.phone;
+    final String region = current.region;
     final String newCustomerType = _defaultCustomerType(normalizedNewRole);
 
     if (email.isNotEmpty) {

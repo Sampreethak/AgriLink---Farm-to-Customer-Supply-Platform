@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:dio/dio.dart';
+import '../core/config.dart';
 import 'recommendation_service.dart';
-import 'order_service.dart';
 import 'platform_state.dart';
 import 'user_registry.dart';
 
@@ -363,18 +364,21 @@ class CustomerState extends ChangeNotifier {
 
     // 2. Sync order to FastAPI / AWS RDS & feed purchase events into ML Recommendation Engine
     final recService = RecommendationService();
-    final orderService = OrderService();
+    final dio = Dio(BaseOptions(
+      baseUrl: AppConfig.baseUrl,
+      connectTimeout: const Duration(seconds: 5),
+    ));
     for (final item in itemsList) {
       final int? parsedListingId = int.tryParse(item.id);
       if (parsedListingId != null) {
         try {
-          await orderService.placeOrder(
-            buyerId: customerId,
-            listingId: parsedListingId,
-            quantity: item.qty.toDouble(),
-            deliveryAddress: deliveryAddress,
-            paymentMethod: paymentMethod,
-          );
+          await dio.post('/orders', data: {
+            'buyer_id': customerId,
+            'listing_id': parsedListingId,
+            'quantity': item.qty.toDouble(),
+            'delivery_address': deliveryAddress,
+            'payment_method': paymentMethod,
+          });
         } catch (_) {}
       }
       try {

@@ -73,7 +73,7 @@ class _RoleSwitcherTileState extends State<RoleSwitcherTile> {
 
   Future<void> _openRoleChangeDialog() async {
     final currentRole = AuthService.normalizeRole(
-      PlatformState().currentUser?.role ?? 'customer',
+      PlatformState().currentUser.role,
     );
 
     final selectedRole = await showDialog<String>(
@@ -179,7 +179,7 @@ class _RoleSwitcherTileState extends State<RoleSwitcherTile> {
   @override
   Widget build(BuildContext context) {
     final currentRole = AuthService.normalizeRole(
-      PlatformState().currentUser?.role ?? 'customer',
+      PlatformState().currentUser.role,
     );
     return ListTile(
       leading: const Icon(Icons.swap_horiz, color: AppColors.lightGreenPrimary),
