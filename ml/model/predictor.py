@@ -154,13 +154,53 @@ class RecommendationPredictor:
             }])
             self.interactions = pd.concat([self.interactions, new_row], ignore_index=True)
 
-        if i_type == "PURCHASE" and self.catalog is not None:
-            listing_row = self.catalog[self.catalog["listing_id"].astype(str) == l_str]
-            if not listing_row.empty:
-                c_name = listing_row.iloc[0].get("crop_name", "Produce")
-                self.dynamic_purchases[c_str][c_name]["count"] += 1
-                self.dynamic_purchases[c_str][c_name]["total_qty"] += 2.0
-                self.dynamic_purchases[c_str][c_name]["days_ago"] = 0
+        if i_type == "PURCHASE":
+            c_name = l_str
+            resolved_listing_id = l_str
+            unit_price = 30.0
+            if self.catalog is not None and not self.catalog.empty:
+                listing_row = self.catalog[self.catalog["listing_id"].astype(str) == l_str]
+                if listing_row.empty:
+                    listing_row = self.catalog[self.catalog["crop_name"].astype(str).str.lower() == l_str.lower()]
+                if listing_row.empty and "title" in self.catalog.columns:
+                    listing_row = self.catalog[self.catalog["title"].astype(str).str.lower() == l_str.lower()]
+                if listing_row.empty:
+                    # Partial match (e.g., "Fresh Red Tomatoes (Nashik Special)" -> "Tomato")
+                    l_low = l_str.lower()
+                    for _, row in self.catalog.iterrows():
+                        cn = str(row.get("crop_name", "")).strip()
+                        if cn and cn.lower() in l_low:
+                            listing_row = self.catalog[self.catalog["listing_id"].astype(str) == str(row.get("listing_id"))]
+                            break
+                if not listing_row.empty:
+                    first_row = listing_row.iloc[0]
+                    c_name = str(first_row.get("crop_name", "Produce"))
+                    resolved_listing_id = str(first_row.get("listing_id", l_str))
+                    unit_price = float(first_row.get("price_per_unit", 30.0) or 30.0)
+
+            self.dynamic_purchases[c_str][c_name]["count"] += 1
+            self.dynamic_purchases[c_str][c_name]["total_qty"] += 2.0
+            self.dynamic_purchases[c_str][c_name]["days_ago"] = 0
+
+            # Append to live purchase_data so Buy Again, FP-Growth, and CF reflect the order immediately
+            if self.purchase_data is not None:
+                crop_id_val = str(first_row.get("crop_id", c_name.lower())) if (self.catalog is not None and not listing_row.empty) else c_name.lower()
+                new_purchase = pd.DataFrame([{
+                    "order_item_id": f"live-{pd.Timestamp.now().value}",
+                    "order_id": f"ord-{pd.Timestamp.now().value}",
+                    "listing_id": resolved_listing_id,
+                    "quantity_item": 2.0,
+                    "unit_price": unit_price,
+                    "customer_id": c_str,
+                    "order_status": "DELIVERED",
+                    "created_at": pd.Timestamp.now(tz="UTC"),
+                    "price_per_unit": unit_price,
+                    "crop_id": crop_id_val,
+                    "crop_name": c_name,
+                    "quantity": 2.0,
+                    "status": "AVAILABLE",
+                }])
+                self.purchase_data = pd.concat([self.purchase_data, new_purchase], ignore_index=True)
 
         return {"status": "success", "customer_id": customer_id, "listing_id": listing_id, "interaction_type": i_type}
 

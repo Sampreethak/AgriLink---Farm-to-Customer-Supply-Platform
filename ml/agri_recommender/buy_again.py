@@ -32,6 +32,8 @@ def generate_buy_again(purchase_data: pd.DataFrame, customer_id=None, top_n=10):
         total_quantity=("quantity", "sum"),
         last_purchase_date=("created_at", "max")
     )
+    if grouped.empty:
+        return pd.DataFrame(columns=["customer_id", "listing_id", "crop_id", "crop_name", "score", "recommendation_type", "reason"])
     grouped["days_since_last_purchase"] = (reference - grouped["last_purchase_date"]).dt.total_seconds() / 86400
     grouped["days_since_last_purchase"] = grouped["days_since_last_purchase"].clip(lower=0).fillna(30)
     grouped["recency_score"] = np.exp(-grouped["days_since_last_purchase"] / 30.0)

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'recommendation_service.dart';
+import 'order_service.dart';
 import 'platform_state.dart';
 import 'user_registry.dart';
 
@@ -360,11 +361,25 @@ class CustomerState extends ChangeNotifier {
       debugPrint('[CustomerState] Supabase sync note: $e');
     }
 
-    // 2. Feed purchase events into the Render Machine Learning Recommendation Engine
+    // 2. Sync order to FastAPI / AWS RDS & feed purchase events into ML Recommendation Engine
+    final recService = RecommendationService();
+    final orderService = OrderService();
     for (final item in itemsList) {
+      final int? parsedListingId = int.tryParse(item.id);
+      if (parsedListingId != null) {
+        try {
+          await orderService.placeOrder(
+            buyerId: customerId,
+            listingId: parsedListingId,
+            quantity: item.qty.toDouble(),
+            deliveryAddress: deliveryAddress,
+            paymentMethod: paymentMethod,
+          );
+        } catch (_) {}
+      }
       try {
-        final recService = RecommendationService();
-        await recService.recordInteraction(customerId, item.name, "PURCHASE");
+        final targetId = item.id.isNotEmpty ? item.id : item.name;
+        await recService.recordInteraction(customerId, targetId, "PURCHASE");
       } catch (_) {}
     }
 

@@ -40,6 +40,7 @@ class _HomeTabState extends State<HomeTab> {
   final RecommendationService _recService = RecommendationService();
 
   late String _activeCustomerId;
+  int _lastOrderCount = 0;
   List<Map<String, dynamic>> _buyAgainRecs = [];
   List<Map<String, dynamic>> _pickedForYouRecs = [];
   List<Map<String, dynamic>> _youMayAlsoWantRecs = [];
@@ -132,6 +133,7 @@ class _HomeTabState extends State<HomeTab> {
       customerType = "Individual Customer";
     }
     _activeCustomerId = _customerState.customerId;
+    _lastOrderCount = _customerState.orders.length;
     _customerState.addListener(_onCustomerStateChange);
     _loadProducts();
     _loadRecommendations();
@@ -174,7 +176,12 @@ class _HomeTabState extends State<HomeTab> {
       }
       _activeCustomerId = _customerState.customerId;
       setState(() {});
-      _loadRecommendations();
+      if (_customerState.orders.length != _lastOrderCount) {
+        _lastOrderCount = _customerState.orders.length;
+        _loadRecommendations();
+      } else {
+        _loadRecommendations();
+      }
     }
   }
 
@@ -220,8 +227,17 @@ class _HomeTabState extends State<HomeTab> {
         };
       }).toList();
 
+      final seen = <String>{};
+      final merged = <Map<String, dynamic>>[];
+      for (final item in [...customList, ...apiList]) {
+        final key = '${item['name'].toString().trim().toLowerCase()}|${item['farmer'].toString().trim().toLowerCase()}';
+        if (seen.add(key)) {
+          merged.add(item);
+        }
+      }
+
       setState(() {
-        _allProducts = [...customList, ...apiList];
+        _allProducts = merged;
         _isLoadingProducts = false;
       });
     } catch (e) {
@@ -926,7 +942,10 @@ class _HomeTabState extends State<HomeTab> {
                 child: const Text("Clear Filters", style: TextStyle(fontSize: 12, color: AppColors.accentOrange)),
               ),
             TextButton.icon(
-              onPressed: _loadProducts,
+              onPressed: () {
+                _loadProducts();
+                _loadRecommendations();
+              },
               icon: const Icon(Icons.refresh, size: 16),
               label: const Text("Refresh", style: TextStyle(fontSize: 12)),
             ),

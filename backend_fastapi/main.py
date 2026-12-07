@@ -1435,6 +1435,17 @@ def create_order(order: OrderCreate):
     
     # Persist to AWS RDS PostgreSQL
     rds_saved = rds_save_order(order_record)
+
+    # Feed purchase into live ML Recommendation Engine
+    if predictor:
+        try:
+            predictor.log_interaction(
+                order.buyer_id,
+                str(order.listing_id or order_record["crop_name"]),
+                "PURCHASE",
+            )
+        except Exception:
+            pass
     
     # Sync with Supabase cloud database
     supabase_synced = sync_to_supabase("order_item", {
