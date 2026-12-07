@@ -25,7 +25,8 @@ enum AuthMethod {
 }
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final String? initialErrorMessage;
+  const LoginScreen({super.key, this.initialErrorMessage});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -65,12 +66,24 @@ class _LoginScreenState extends State<LoginScreen> {
           if (user != null && mounted) {
             _routeToDashboard(user);
           }
+        } on UnregisteredAccountException catch (e) {
+          if (mounted) {
+            _showNoAccountDialog(e.message);
+          }
         } catch (e) {
           debugPrint('[AuthState Error in LoginScreen]: $e');
         }
       }
     });
     _loadAccountsFromDb();
+
+    if (widget.initialErrorMessage != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showNoAccountDialog(widget.initialErrorMessage!);
+        }
+      });
+    }
 
     // Trigger database password lookup whenever email field loses focus
     _emailFocusNode.addListener(() {
@@ -173,14 +186,46 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  // Handle Google OAuth Sign-In (strictly routes to the account's registered role)
+  void _showNoAccountDialog(String message) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.person_off_outlined, color: AppColors.error),
+            SizedBox(width: 8),
+            Text("No Account Found"),
+          ],
+        ),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.lightGreenPrimary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const RegisterScreen()),
+              );
+            },
+            child: const Text("Register Now"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Handle Google OAuth Sign-In (strictly for already-registered accounts)
   Future<void> _handleGoogleSignIn() async {
     final storage = StorageService();
-    if (_detectedRole != null) {
-      await storage.saveTargetGoogleRole(_detectedRole!.toLowerCase());
-    } else {
-      await storage.clearTargetGoogleRole();
-    }
+    await storage.clearTargetGoogleRole();
 
     setState(() => _isGoogleLoading = true);
     try {

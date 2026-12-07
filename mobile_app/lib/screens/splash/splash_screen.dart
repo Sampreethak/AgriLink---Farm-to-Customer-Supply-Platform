@@ -11,6 +11,7 @@ import '../../services/platform_state.dart';
 import '../../services/customer_state.dart';
 import '../../services/user_registry.dart';
 import '../language/language_selection_screen.dart';
+import '../auth/login_screen.dart';
 import '../customer/customer_dashboard.dart';
 import '../farmer/farmer_dashboard.dart';
 import '../aggregator/aggregator_dashboard.dart';
@@ -63,6 +64,15 @@ class _SplashScreenState extends State<SplashScreen> {
               _hasNavigated = true;
               _routeToDashboard(user);
             }
+          } on UnregisteredAccountException catch (e) {
+            if (mounted && !_hasNavigated) {
+              _hasNavigated = true;
+              clearUrlHashOnWeb();
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (_) => LoginScreen(initialErrorMessage: e.message)),
+              );
+            }
           } catch (e) {
             debugPrint('[OAuth Redirect Error]: $e');
           }
@@ -106,6 +116,16 @@ class _SplashScreenState extends State<SplashScreen> {
               _routeToDashboard(user);
               return;
             }
+          } on UnregisteredAccountException catch (e) {
+            clearUrlHashOnWeb();
+            if (mounted && !_hasNavigated) {
+              _hasNavigated = true;
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (_) => LoginScreen(initialErrorMessage: e.message)),
+              );
+              return;
+            }
           } catch (e) {
             debugPrint('[exchangeCodeForSession Error]: $e');
           }
@@ -123,6 +143,16 @@ class _SplashScreenState extends State<SplashScreen> {
             _routeToDashboard(user);
             return;
           }
+        } on UnregisteredAccountException catch (e) {
+          clearUrlHashOnWeb();
+          if (mounted && !_hasNavigated) {
+            _hasNavigated = true;
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (_) => LoginScreen(initialErrorMessage: e.message)),
+            );
+            return;
+          }
         } catch (_) {}
       }
 
@@ -136,6 +166,16 @@ class _SplashScreenState extends State<SplashScreen> {
             clearUrlHashOnWeb();
             _hasNavigated = true;
             _routeToDashboard(user);
+            return;
+          }
+        } on UnregisteredAccountException catch (e) {
+          clearUrlHashOnWeb();
+          if (mounted && !_hasNavigated) {
+            _hasNavigated = true;
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (_) => LoginScreen(initialErrorMessage: e.message)),
+            );
             return;
           }
         } catch (_) {}
@@ -243,6 +283,14 @@ class _SplashScreenState extends State<SplashScreen> {
         _routeToDashboard(user);
         return;
       }
+    } on UnregisteredAccountException catch (e) {
+      if (!mounted || _hasNavigated) return;
+      _hasNavigated = true;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => LoginScreen(initialErrorMessage: e.message)),
+      );
+      return;
     } catch (_) {
       // Continue to language selection
     }

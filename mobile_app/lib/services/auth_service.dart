@@ -11,6 +11,13 @@ import 'customer_state.dart';
 /// Supabase client singleton
 final _supabase = Supabase.instance.client;
 
+class UnregisteredAccountException implements Exception {
+  final String message;
+  UnregisteredAccountException(this.message);
+  @override
+  String toString() => message;
+}
+
 class AuthService {
   final StorageService _storageService = StorageService();
 
@@ -518,6 +525,8 @@ class AuthService {
       if (session != null) {
         return await buildUserFromSupabaseUser(session.user);
       }
+    } on UnregisteredAccountException {
+      rethrow;
     } catch (e) {
       debugPrint('[restoreSession Supabase error]: $e');
     }
@@ -695,6 +704,19 @@ class AuthService {
                   ? metadata['role'].toString()
                   : null;
 
+      // Reject Google login if no AgriLink registration exists and this wasn't triggered from RegisterScreen
+      if (existingRole == null && targetGoogleRole == null) {
+        try {
+          await _supabase.auth.signOut();
+        } catch (_) {}
+        await _storageService.clearAll();
+        clearUrlHashOnWeb();
+        final displayId = cleanEmail.isNotEmpty ? cleanEmail : 'this Google account';
+        throw UnregisteredAccountException(
+          'No AgriLink account found for $displayId. Please register first before logging in with Google.',
+        );
+      }
+
       final rawRole = normalizeRole(existingRole ?? targetGoogleRole ?? 'customer');
 
       // Consume the stored target role once used
@@ -757,6 +779,8 @@ class AuthService {
       if (rawRole == 'customer') CustomerState().setProfile(user);
 
       return user;
+    } on UnregisteredAccountException {
+      rethrow;
     } catch (e) {
       debugPrint('[OAuth Build User Fallback]: $e');
       final fallbackRole = normalizeRole(metadata['role']?.toString() ?? 'customer');
