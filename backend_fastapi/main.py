@@ -1565,17 +1565,26 @@ def update_product(product_id: int, item: ListingCreate):
 
 @app.delete("/api/v1/products/{product_id}")
 @app.delete("/api/v1/listings/{product_id}")
-def delete_product(product_id: str):
+def delete_product(product_id: str, title: Optional[str] = None):
     global MOCK_LISTINGS
     target_idx = next(
         (i for i, l in enumerate(MOCK_LISTINGS) if str(l.get("id")) == str(product_id) or str(l.get("rds_id")) == str(product_id)),
         None,
     )
+    if target_idx is None and title:
+        t_low = title.strip().lower()
+        target_idx = next(
+            (i for i, l in enumerate(MOCK_LISTINGS)
+             if str(l.get("title", "")).strip().lower() == t_low
+             or str(l.get("crop_name", "")).strip().lower() == t_low),
+            None,
+        )
     removed = MOCK_LISTINGS.pop(target_idx) if target_idx is not None else None
+    removed_id = str(removed.get("id")) if removed else str(product_id)
 
     if predictor and predictor.catalog is not None:
         try:
-            predictor.catalog = predictor.catalog[predictor.catalog["listing_id"].astype(str) != str(product_id)]
+            predictor.catalog = predictor.catalog[predictor.catalog["listing_id"].astype(str) != removed_id]
         except Exception:
             pass
 
@@ -1584,14 +1593,16 @@ def delete_product(product_id: str):
             import psycopg2
             conn = psycopg2.connect(DATABASE_URL, connect_timeout=4)
             cur = conn.cursor()
-            cur.execute("DELETE FROM public.seller_listing WHERE id::text = %s", (str(product_id),))
+            cur.execute("DELETE FROM public.seller_listing WHERE id::text = %s OR id::text = %s", (str(product_id), removed_id))
+            if title:
+                cur.execute("DELETE FROM public.seller_listing WHERE lower(title) = lower(%s)", (title.strip(),))
             conn.commit()
             cur.close()
             conn.close()
         except Exception as e:
             print(f"[RDS Delete Listing Warning]: {e}")
 
-    return {"status": "DELETED", "id": product_id, "removed": removed is not None}
+    return {"status": "DELETED", "id": removed_id, "removed": removed is not None}
 
 @app.patch("/api/v1/products/{product_id}/stock")
 @app.patch("/api/v1/listings/{product_id}/stock")

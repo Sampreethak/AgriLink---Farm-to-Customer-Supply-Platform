@@ -77,7 +77,7 @@ class _ProductsTabState extends State<ProductsTab> {
         };
       }).toList();
 
-      final combined = [...localProducts, ...apiProducts];
+      final combined = [...apiProducts, ...localProducts];
       
       // Deduplicate by name/id
       final seen = <String>{};
@@ -173,8 +173,9 @@ class _ProductsTabState extends State<ProductsTab> {
       PlatformState().removeFarmerProduct(idStr, name: pName);
       try {
         if (idStr.isNotEmpty) {
-          await _productService.deleteProduct(idStr);
+          await _productService.deleteProduct(idStr, title: pName);
         }
+        await _loadProducts();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text("Product deleted successfully"), backgroundColor: Colors.green),

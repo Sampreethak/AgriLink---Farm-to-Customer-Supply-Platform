@@ -119,11 +119,14 @@ class ProductService {
   }
 
   // Delete Product (Farmer only)
-  Future<Map<String, dynamic>> deleteProduct(String id) async {
+  Future<Map<String, dynamic>> deleteProduct(String id, {String? title}) async {
     try {
       final headers = await _getHeaders();
       final response = await _dio.delete(
         '/products/$id',
+        queryParameters: {
+          if (title != null && title.isNotEmpty) 'title': title,
+        },
         options: Options(headers: headers),
       );
       return Map<String, dynamic>.from(response.data ?? {});
