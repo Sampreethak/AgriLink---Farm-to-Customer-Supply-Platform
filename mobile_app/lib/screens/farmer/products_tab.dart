@@ -29,7 +29,18 @@ class _ProductsTabState extends State<ProductsTab> {
   @override
   void initState() {
     super.initState();
+    PlatformState().addListener(_onPlatformChange);
     _loadProducts();
+  }
+
+  @override
+  void dispose() {
+    PlatformState().removeListener(_onPlatformChange);
+    super.dispose();
+  }
+
+  void _onPlatformChange() {
+    if (mounted) _loadProducts();
   }
 
   Future<void> _loadProducts() async {
@@ -45,10 +56,10 @@ class _ProductsTabState extends State<ProductsTab> {
       final raw = data['products'] as List<dynamic>? ?? [];
       
       final apiProducts = raw.where((p) {
-        final fName = (p['farmer_name'] ?? '').toString().toLowerCase();
-        final cName = currentFarmer.fullName.toLowerCase();
-        // Match active farmer or load seed for Ramesh Kumar
-        return fName == cName || (cName.contains("ramesh") && fName.contains("ramesh"));
+        final fName = (p['farmer_name'] ?? '').toString().trim().toLowerCase();
+        final cName = currentFarmer.fullName.trim().toLowerCase();
+        if (fName.isEmpty || cName.isEmpty) return false;
+        return fName == cName || fName.contains(cName) || cName.contains(fName);
       }).map<Map<String, dynamic>>((p) {
         final category = (p['category'] ?? 'default').toString();
         final double qty = double.tryParse((p['stock_quantity'] ?? p['available_quantity'] ?? 0).toString()) ?? 0.0;
@@ -211,10 +222,13 @@ class _ProductsTabState extends State<ProductsTab> {
                         ),
                       const SizedBox(height: 16),
                       ElevatedButton.icon(
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const AddProductScreen()),
-                        ),
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const AddProductScreen()),
+                          );
+                          _loadProducts();
+                        },
                         icon: const Icon(Icons.add),
                         label: const Text("Add First Product"),
                         style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
