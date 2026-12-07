@@ -118,6 +118,20 @@ class ProductService {
     }
   }
 
+  // Delete Product (Farmer only)
+  Future<Map<String, dynamic>> deleteProduct(String id) async {
+    try {
+      final headers = await _getHeaders();
+      final response = await _dio.delete(
+        '/products/$id',
+        options: Options(headers: headers),
+      );
+      return Map<String, dynamic>.from(response.data ?? {});
+    } catch (e) {
+      throw Exception(_handleError(e));
+    }
+  }
+
   // One-tap toggle In Stock / Out of Stock (Farmer only)
   Future<Map<String, dynamic>> toggleStock(String id, bool inStock) async {
     try {

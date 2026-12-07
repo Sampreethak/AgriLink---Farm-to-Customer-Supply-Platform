@@ -167,10 +167,26 @@ class _ProductsTabState extends State<ProductsTab> {
     );
 
     if (confirmed == true && mounted) {
+      final idStr = (product['id'] ?? '').toString();
+      final pName = product['name']?.toString();
       setState(() => _products.removeAt(index));
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Product removed successfully")),
-      );
+      PlatformState().removeFarmerProduct(idStr, name: pName);
+      try {
+        if (idStr.isNotEmpty) {
+          await _productService.deleteProduct(idStr);
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Product deleted successfully"), backgroundColor: Colors.green),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text("Removed locally (backend note: $e)"), backgroundColor: Colors.orange),
+          );
+        }
+      }
     }
   }
 

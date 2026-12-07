@@ -1563,6 +1563,36 @@ def update_product(product_id: int, item: ListingCreate):
         return _normalize_listing(listing)
     return {"status": "success", "id": product_id}
 
+@app.delete("/api/v1/products/{product_id}")
+@app.delete("/api/v1/listings/{product_id}")
+def delete_product(product_id: str):
+    global MOCK_LISTINGS
+    target_idx = next(
+        (i for i, l in enumerate(MOCK_LISTINGS) if str(l.get("id")) == str(product_id) or str(l.get("rds_id")) == str(product_id)),
+        None,
+    )
+    removed = MOCK_LISTINGS.pop(target_idx) if target_idx is not None else None
+
+    if predictor and predictor.catalog is not None:
+        try:
+            predictor.catalog = predictor.catalog[predictor.catalog["listing_id"].astype(str) != str(product_id)]
+        except Exception:
+            pass
+
+    if DATABASE_URL:
+        try:
+            import psycopg2
+            conn = psycopg2.connect(DATABASE_URL, connect_timeout=4)
+            cur = conn.cursor()
+            cur.execute("DELETE FROM public.seller_listing WHERE id::text = %s", (str(product_id),))
+            conn.commit()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            print(f"[RDS Delete Listing Warning]: {e}")
+
+    return {"status": "DELETED", "id": product_id, "removed": removed is not None}
+
 @app.patch("/api/v1/products/{product_id}/stock")
 @app.patch("/api/v1/listings/{product_id}/stock")
 def update_product_stock(product_id: int, payload: StockUpdatePayload):

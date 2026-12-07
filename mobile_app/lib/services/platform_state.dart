@@ -360,8 +360,16 @@ class PlatformState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void removeFarmerProduct(String productId) {
-    _customFarmerProducts.removeWhere((p) => p['id']?.toString() == productId);
+  void removeFarmerProduct(String productId, {String? name}) {
+    final cleanName = name?.trim().toLowerCase();
+    _customFarmerProducts.removeWhere((p) {
+      final matchId = productId.isNotEmpty && p['id']?.toString() == productId;
+      final matchName = cleanName != null &&
+          cleanName.isNotEmpty &&
+          (p['name']?.toString().trim().toLowerCase() == cleanName ||
+              '${p['name']} (${p['grade']})'.trim().toLowerCase() == cleanName);
+      return matchId || matchName;
+    });
     notifyListeners();
   }
 
