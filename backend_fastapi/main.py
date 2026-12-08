@@ -1581,6 +1581,7 @@ def delete_product(product_id: str, title: Optional[str] = None):
         )
     removed = MOCK_LISTINGS.pop(target_idx) if target_idx is not None else None
     removed_id = str(removed.get("id")) if removed else str(product_id)
+    removed_rds_id = str(removed.get("rds_id")) if (removed and removed.get("rds_id") is not None) else removed_id
 
     if predictor and predictor.catalog is not None:
         try:
@@ -1588,21 +1589,25 @@ def delete_product(product_id: str, title: Optional[str] = None):
         except Exception:
             pass
 
-    if DATABASE_URL:
+    rds_deleted = False
+    conn = get_rds_connection()
+    if conn:
         try:
-            import psycopg2
-            conn = psycopg2.connect(DATABASE_URL, connect_timeout=4)
             cur = conn.cursor()
-            cur.execute("DELETE FROM public.seller_listing WHERE id::text = %s OR id::text = %s", (str(product_id), removed_id))
-            if title:
-                cur.execute("DELETE FROM public.seller_listing WHERE lower(title) = lower(%s)", (title.strip(),))
+            cur.execute(
+                "DELETE FROM public.crop_listings WHERE id::text = %s OR id::text = %s OR id::text = %s",
+                (str(product_id), removed_id, removed_rds_id),
+            )
+            if cur.rowcount == 0 and title:
+                cur.execute("DELETE FROM public.crop_listings WHERE lower(title) = lower(%s)", (title.strip(),))
+            rds_deleted = cur.rowcount > 0
             conn.commit()
             cur.close()
             conn.close()
         except Exception as e:
             print(f"[RDS Delete Listing Warning]: {e}")
 
-    return {"status": "DELETED", "id": removed_id, "removed": removed is not None}
+    return {"status": "DELETED", "id": removed_id, "rds_deleted": rds_deleted, "removed": removed is not None}
 
 @app.patch("/api/v1/products/{product_id}/stock")
 @app.patch("/api/v1/listings/{product_id}/stock")

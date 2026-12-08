@@ -129,10 +129,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
         "image_url": _uploadedImageUrl ?? "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500",
       };
 
-      // Add to local dynamic state
+      final res = await _productService.createProduct(payload);
+      final createdListing = res['listing'] is Map ? Map<String, dynamic>.from(res['listing']) : null;
+      final createdId = createdListing?['id']?.toString() ?? 'crop-${DateTime.now().millisecondsSinceEpoch}';
+
+      // Add to local dynamic state with real backend ID
       PlatformState().addFarmerProduct({
-        'id': 'crop-${DateTime.now().millisecondsSinceEpoch}',
-        'name': cropName,
+        'id': createdId,
+        'name': createdListing?['title']?.toString() ?? "$cropName ($_selectedGrade)",
         'farmer_name': currentFarmer.fullName,
         'farmer': currentFarmer.fullName,
         'price': '₹$price/$unit',
@@ -146,8 +150,6 @@ class _AddProductScreenState extends State<AddProductScreen> {
         'location': currentFarmer.region,
         'image_url': payload['image_url'],
       });
-
-      await _productService.createProduct(payload);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
