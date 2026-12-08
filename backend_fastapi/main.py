@@ -191,7 +191,7 @@ MOCK_LISTINGS = [
         "is_organic": True,
         "grade": "A+",
         "location": "Shimla, Himachal Pradesh",
-        "image_url": "https://images.unsplash.com/photo-1587049352846-4a222e784d38?w=500",
+        "image_url": "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?w=500",
         "rating_avg": 5.0,
         "rating_count": 31,
         "status": "ACTIVE"
@@ -1037,6 +1037,32 @@ CATEGORY_NAMES = {
 }
 
 
+CROP_IMAGE_MAP = {
+    "tomato": "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500",
+    "onion": "https://images.unsplash.com/photo-1618512496248-a07fe83aa8cf?w=500",
+    "potato": "https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=500",
+    "carrot": "https://images.unsplash.com/photo-1598170845058-12f6a67a9657?w=500",
+    "cabbage": "https://images.unsplash.com/photo-1594282486552-05b4d80fbb9f?w=500",
+    "ragi": "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500",
+    "wheat": "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500",
+    "rice": "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=500",
+    "apple": "https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?w=500",
+    "banana": "https://images.unsplash.com/photo-1571771894821-ce9b6c11b08e?w=500",
+    "honey": "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?w=500",
+    "garlic": "https://images.unsplash.com/photo-1540148426945-6cf22a6b2383?w=500",
+    "ginger": "https://images.unsplash.com/photo-1615485290382-441e4d049cb5?w=500",
+}
+
+def _resolve_crop_image(crop_name: str, provided_url: Optional[str]) -> str:
+    default_tomato = "photo-1592924357228-91a4daadcfea"
+    c_low = (crop_name or "").strip().lower()
+    if provided_url and not (default_tomato in provided_url and "tomato" not in c_low):
+        return provided_url
+    for k, url in CROP_IMAGE_MAP.items():
+        if k in c_low:
+            return url
+    return provided_url or CROP_IMAGE_MAP["tomato"]
+
 def _normalize_listing(l: dict) -> dict:
     """Ensures consistent schema across Web, Flutter, and RDS listings."""
     qty = float(l.get("available_quantity", l.get("stock_quantity", 0)) or 0)
@@ -1044,8 +1070,11 @@ def _normalize_listing(l: dict) -> dict:
     in_stock = qty > 0 and status != "OUT_OF_STOCK"
     price_val = float(l.get("price_per_unit", l.get("price", 0)) or 0)
     cat_id = int(l.get("category_id", 1) or 1)
+    crop_label = l.get("crop_name") or l.get("name") or l.get("title") or "Produce"
+    resolved_img = _resolve_crop_image(crop_label, l.get("image_url"))
     return {
         **l,
+        "image_url": resolved_img,
         "name": l.get("name") or l.get("title") or l.get("crop_name", "Produce"),
         "title": l.get("title") or l.get("name") or l.get("crop_name", "Produce"),
         "crop_name": l.get("crop_name") or l.get("name") or "Produce",
@@ -1136,7 +1165,7 @@ def create_listing(item: ListingCreate):
         "is_organic": item.is_organic,
         "grade": item.grade,
         "location": item.location,
-        "image_url": item.image_url or "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500",
+        "image_url": _resolve_crop_image(item.crop_name, item.image_url),
         "rating_avg": 5.0,
         "rating_count": 1,
         "status": "ACTIVE"

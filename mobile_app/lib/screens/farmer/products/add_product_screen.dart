@@ -126,7 +126,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
         "is_organic": _isOrganic,
         "grade": _selectedGrade,
         "location": _locationController.text.trim().isNotEmpty ? _locationController.text.trim() : currentFarmer.region,
-        "image_url": _uploadedImageUrl ?? "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500",
+        "image_url": _uploadedImageUrl ?? "",
       };
 
       final res = await _productService.createProduct(payload);
