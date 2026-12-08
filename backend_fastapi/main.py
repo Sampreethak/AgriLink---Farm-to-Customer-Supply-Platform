@@ -1043,7 +1043,7 @@ CROP_IMAGE_MAP = {
     "potato": "https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=500",
     "carrot": "https://images.unsplash.com/photo-1598170845058-12f6a67a9657?w=500",
     "cabbage": "https://images.unsplash.com/photo-1594282486552-05b4d80fbb9f?w=500",
-    "ragi": "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500",
+    "ragi": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6c/Finger_millet_3_11-21-02.jpg/330px-Finger_millet_3_11-21-02.jpg",
     "wheat": "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500",
     "rice": "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=500",
     "apple": "https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?w=500",

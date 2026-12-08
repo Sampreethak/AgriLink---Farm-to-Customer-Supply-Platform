@@ -148,7 +148,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
         'is_organic': _isOrganic,
         'grade': _selectedGrade,
         'location': currentFarmer.region,
-        'image_url': payload['image_url'],
+        'image_url': createdListing?['image_url']?.toString() ?? payload['image_url'],
       });
 
       if (mounted) {

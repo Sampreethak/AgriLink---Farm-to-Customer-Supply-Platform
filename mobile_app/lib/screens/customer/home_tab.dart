@@ -91,7 +91,7 @@ class _HomeTabState extends State<HomeTab> {
     "Papaya": "https://images.unsplash.com/photo-1526318897912-3283331804f1?w=600&auto=format&fit=crop&q=80",
     "Pomegranate": "https://images.unsplash.com/photo-1553530666-ba11a7da3888?w=600&auto=format&fit=crop&q=80",
     "Grapes": "https://images.unsplash.com/photo-1537640538966-79f369143f8f?w=600&auto=format&fit=crop&q=80",
-    "Ragi": "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=600&auto=format&fit=crop&q=80",
+    "Ragi": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6c/Finger_millet_3_11-21-02.jpg/330px-Finger_millet_3_11-21-02.jpg",
     "Rice": "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=600&auto=format&fit=crop&q=80",
     "Apple": "https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?w=600&auto=format&fit=crop&q=80",
     "Honey": "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?w=600&auto=format&fit=crop&q=80",
@@ -190,17 +190,22 @@ class _HomeTabState extends State<HomeTab> {
       _isLoadingProducts = true;
     });
     try {
-      final customList = PlatformState().customFarmerProducts.map((p) => {
-        'name': p['name'] ?? 'Produce',
-        'crop_name': p['crop_name'] ?? p['name'] ?? 'Produce',
-        'price': p['price'] ?? '₹30/kg',
-        'imageUrl': p['image_url'] ?? _resolveProduceImage(p['name']?.toString(), null),
-        'category': p['category'] ?? 'Vegetables',
-        'rating': '5.0',
-        'reviews': '1',
-        'id': p['id']?.toString() ?? '',
-        'farmer': p['farmer'] ?? p['farmer_name'] ?? 'Direct Producer',
-        'in_stock': p['in_stock'] ?? true,
+      final customList = PlatformState().customFarmerProducts.map((p) {
+        final rawImg = (p['image_url'] ?? '').toString().trim();
+        return {
+          'name': p['name'] ?? 'Produce',
+          'crop_name': p['crop_name'] ?? p['name'] ?? 'Produce',
+          'price': p['price'] ?? '₹30/kg',
+          'imageUrl': rawImg.isNotEmpty
+              ? rawImg
+              : _resolveProduceImage(p['name']?.toString(), null),
+          'category': p['category'] ?? 'Vegetables',
+          'rating': '5.0',
+          'reviews': '1',
+          'id': p['id']?.toString() ?? '',
+          'farmer': p['farmer'] ?? p['farmer_name'] ?? 'Direct Producer',
+          'in_stock': p['in_stock'] ?? true,
+        };
       }).toList();
 
       final data = await _productService.getProducts(limit: 50);
@@ -211,13 +216,20 @@ class _HomeTabState extends State<HomeTab> {
         final unit = p['unit'] ?? 'kg';
         final qty = double.tryParse((p['stock_quantity'] ?? p['available_quantity'] ?? 100).toString()) ?? 0.0;
         final bool inStock = p['in_stock'] ?? (qty > 0 && p['status'] != 'OUT_OF_STOCK');
+        final singleImg = (p['image_url'] ?? '').toString().trim();
+        final listImg = (p['image_urls'] != null && (p['image_urls'] as List).isNotEmpty)
+            ? p['image_urls'][0].toString().trim()
+            : '';
+        final resolvedImg = singleImg.isNotEmpty
+            ? singleImg
+            : (listImg.isNotEmpty
+                ? listImg
+                : _resolveProduceImage(p['name'] ?? p['crop_name'], _categoryImages[category] ?? _categoryImages['default']!));
         return {
           'name': p['name'] ?? p['title'] ?? '',
           'crop_name': p['crop_name'] ?? p['name'] ?? '',
           'price': '₹${priceNum.toString()}/$unit',
-          'imageUrl': (p['image_urls'] != null && (p['image_urls'] as List).isNotEmpty)
-              ? p['image_urls'][0]
-              : _resolveProduceImage(p['name'] ?? p['crop_name'], _categoryImages[category] ?? _categoryImages['default']!),
+          'imageUrl': resolvedImg,
           'category': category,
           'rating': (p['rating'] ?? 4.8).toString(),
           'reviews': (p['reviews'] ?? 42).toString(),
