@@ -43,34 +43,57 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     try {
       final user = _platformState.currentUser;
       final farmerName = user.fullName;
+      final cleanFarmer = farmerName.trim().toLowerCase();
       final syncedOrders = _platformState.getFarmerOrders(farmerName);
-      final isSeedAccount = farmerName.toLowerCase().contains("ramesh") || user.id == "11111111-1111-1111-1111-111111111111";
 
-      if (syncedOrders.isNotEmpty) {
-        setState(() {
-          _orders = syncedOrders.map<Map<String, dynamic>>((o) => {
-            'id': o.orderId,
-            'status': o.status.toLowerCase(),
-            'amount': o.farmerPayout.toStringAsFixed(0),
-            'customer_name': '${o.customerName} (${o.deliveryAddress})',
-            'item_count': o.items.length,
-            'created_at': '${o.createdAt.day}/${o.createdAt.month}',
-            'payout_label': '68% Direct Farmer Payout: ₹${o.farmerPayout.toStringAsFixed(0)}',
-          }).toList();
-          _isLoading = false;
-        });
-      } else if (isSeedAccount) {
+      final localList = syncedOrders.map<Map<String, dynamic>>((o) => {
+        'id': o.orderId,
+        'status': o.status.toLowerCase(),
+        'amount': o.farmerPayout.toStringAsFixed(0),
+        'customer_name': '${o.customerName} (${o.deliveryAddress})',
+        'item_count': o.items.length,
+        'created_at': '${o.createdAt.day}/${o.createdAt.month}',
+        'payout_label': '68% Direct Farmer Payout: ₹${o.farmerPayout.toStringAsFixed(0)}',
+      }).toList();
+
+      List<Map<String, dynamic>> apiList = [];
+      try {
         final raw = await _orderService.getFarmerOrders();
-        setState(() {
-          _orders = raw.map<Map<String, dynamic>>((o) => Map<String, dynamic>.from(o)).toList();
-          _isLoading = false;
-        });
-      } else {
-        setState(() {
-          _orders = [];
-          _isLoading = false;
-        });
+        apiList = raw.where((o) {
+          if (o is! Map) return false;
+          final fName = (o['farmer_name'] ?? '').toString().trim().toLowerCase();
+          if (fName.isEmpty || cleanFarmer.isEmpty) return true;
+          return fName == cleanFarmer || fName.contains(cleanFarmer) || cleanFarmer.contains(fName);
+        }).map<Map<String, dynamic>>((o) {
+          final m = Map<String, dynamic>.from(o as Map);
+          final total = (m['total_amount'] as num?)?.toDouble() ?? 0.0;
+          final farmerShare = total * 0.68;
+          final rawStatus = (m['status'] ?? 'confirmed').toString().toLowerCase();
+          return {
+            'id': (m['order_id'] ?? m['id'] ?? 'ORD-LIVE').toString(),
+            'status': rawStatus == 'paid' ? 'confirmed' : rawStatus,
+            'amount': farmerShare.toStringAsFixed(0),
+            'customer_name': '${m['customer_name'] ?? 'Customer'} (${m['delivery_address'] ?? 'Bengaluru'})',
+            'item_count': 1,
+            'created_at': (m['created_at'] ?? 'Just now').toString(),
+            'payout_label': '68% Direct Farmer Payout: ₹${farmerShare.toStringAsFixed(0)} (${m['crop_name'] ?? 'Produce'})',
+          };
+        }).toList();
+      } catch (_) {}
+
+      final seen = <String>{};
+      final merged = <Map<String, dynamic>>[];
+      for (final item in [...localList, ...apiList]) {
+        final id = item['id'].toString();
+        if (seen.add(id)) {
+          merged.add(item);
+        }
       }
+
+      setState(() {
+        _orders = merged;
+        _isLoading = false;
+      });
     } catch (e) {
       setState(() {
         _orders = [];
