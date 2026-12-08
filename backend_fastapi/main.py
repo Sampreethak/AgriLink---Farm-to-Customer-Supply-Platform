@@ -2475,7 +2475,21 @@ def process_nlp_query(req: NLPQueryRequest):
     """Processes farmer queries using NLP TF-IDF Cosine Similarity & Entity Extraction over database tables."""
     if nlp_engine:
         try:
-            return nlp_engine.process_query(req.query, farmer_id=req.user_id, language=req.language)
+            res = nlp_engine.process_query(req.query, farmer_id=req.user_id, language=req.language)
+            if res.get("intent") == "INVENTORY_LOOKUP" and MOCK_LISTINGS:
+                crop_filter = (res.get("extracted_crop") or "").strip().lower()
+                live_matches = [
+                    l for l in MOCK_LISTINGS
+                    if (not crop_filter or crop_filter in str(l.get("crop_name", "")).lower() or crop_filter in str(l.get("title", "")).lower())
+                    and float(l.get("available_quantity", 0) or 0) > 0
+                ][:5]
+                if live_matches:
+                    live_lines = "\n".join(
+                        f"• {l.get('title') or l.get('crop_name')}: {l.get('available_quantity')} {l.get('unit', 'kg')} @ ₹{l.get('price_per_unit')}/{l.get('unit', 'kg')} ({l.get('farmer_name')})"
+                        for l in live_matches
+                    )
+                    res["response"] = f"{res.get('response', '').rstrip()}\n\n🛒 **Live Marketplace Stock & Prices:**\n{live_lines}"
+            return res
         except Exception as e:
             print(f"NLP Query processing error: {e}")
 
