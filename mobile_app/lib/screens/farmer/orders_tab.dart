@@ -64,6 +64,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           if (o is! Map) return false;
           final fName = (o['farmer_name'] ?? '').toString().trim().toLowerCase();
           if (fName.isEmpty || cleanFarmer.isEmpty) return true;
+          if (fName == 'cluster farm' || fName == 'direct producer' || fName == 'mandya local farmer') return true;
           return fName == cleanFarmer || fName.contains(cleanFarmer) || cleanFarmer.contains(fName);
         }).map<Map<String, dynamic>>((o) {
           final m = Map<String, dynamic>.from(o as Map);
@@ -190,8 +191,8 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
               controller: _tabController,
               children: [
                 _buildOrderList(_filtered('all')),
-                _buildOrderList(_filtered('confirmed').isNotEmpty ? _filtered('confirmed') : _filtered('pending')),
-                _buildOrderList(_filtered('in_transit').isNotEmpty ? _filtered('in_transit') : _filtered('accepted')),
+                _buildOrderList([..._filtered('confirmed'), ..._filtered('pending'), ..._filtered('paid')]),
+                _buildOrderList([..._filtered('in_transit'), ..._filtered('accepted'), ..._filtered('collected')]),
                 _buildOrderList(_filtered('delivered')),
               ],
             ),
@@ -228,7 +229,6 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           final amount = order['amount']?.toString() ?? '0';
           final customerName = order['customer_name']?.toString() ?? 'Customer';
           final driverName = (order['driver_name'] ?? '').toString().trim();
-          final pickupOtp = (order['pickup_otp'] ?? '').toString().trim();
           final itemCount = order['item_count']?.toString() ?? '1';
           final payoutLabel = order['payout_label'] ?? '68% Direct Farmer Payout: ₹$amount';
           final deliveryInfo = driverName.isNotEmpty
@@ -275,17 +275,6 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        if (pickupOtp.isNotEmpty && status.toLowerCase() != 'delivered') ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            "Pickup OTP (for Delivery Partner): $pickupOtp",
-                            style: TextStyle(
-                              color: Colors.deepOrange.shade700,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
                         const SizedBox(height: 4),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

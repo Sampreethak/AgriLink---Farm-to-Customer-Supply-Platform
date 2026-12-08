@@ -72,13 +72,67 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   void _onStateChange() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      _fetchBackendOrders();
+    }
+  }
+
+  Future<void> _cancelOrder(CustomerOrderModel order) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel Order?'),
+        content: Text('Cancel Order #${order.orderId}? (Allowed within 24 hours of placement.)'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep Order')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel Order'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 6)));
+      final res = await dio.post('${AppConfig.baseUrl}/orders/${order.orderId}/cancel');
+      if (res.statusCode == 200) {
+        for (final o in _backendOrders) {
+          if (o.orderId == order.orderId) {
+            o.status = 'CANCELLED';
+          }
+        }
+        for (final o in _customerState.orders) {
+          if (o.orderId == order.orderId) {
+            o.status = 'CANCELLED';
+          }
+        }
+        if (mounted) {
+          setState(() {});
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Order #${order.orderId} cancelled.'), backgroundColor: Colors.red),
+          );
+        }
+        await _fetchBackendOrders();
+      }
+    } on DioException catch (e) {
+      final msg = (e.response?.data is Map) ? (e.response?.data['detail'] ?? 'Unable to cancel order') : 'Unable to cancel order';
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg.toString()), backgroundColor: Colors.red),
+        );
+      }
+    } catch (_) {}
   }
 
   Color _getStatusColor(String status) {
     switch (status.toUpperCase()) {
       case 'DELIVERED':
         return const Color(0xFF2E7D32);
+      case 'CANCELLED':
+        return Colors.red.shade700;
       case 'PAID':
       case 'PROCESSING':
         return Colors.blue.shade700;
@@ -127,8 +181,10 @@ class _OrdersTabState extends State<OrdersTab> {
                 ],
               ),
             )
-          : ListView.separated(
-              padding: const EdgeInsets.all(16),
+          : RefreshIndicator(
+              onRefresh: _fetchBackendOrders,
+              child: ListView.separated(
+                padding: const EdgeInsets.all(16),
               itemCount: orders.length,
               separatorBuilder: (_, si) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
@@ -214,10 +270,22 @@ class _OrdersTabState extends State<OrdersTab> {
                                 ],
                               ),
                               Row(
-                                children: const [
-                                  Text("Track Order", style: TextStyle(color: Color(0xFF2E7D32), fontWeight: FontWeight.bold, fontSize: 12)),
-                                  SizedBox(width: 4),
-                                  Icon(Icons.arrow_forward_ios, size: 12, color: Color(0xFF2E7D32)),
+                                children: [
+                                  if (order.status.toUpperCase() != 'DELIVERED' && order.status.toUpperCase() != 'CANCELLED')
+                                    TextButton(
+                                      onPressed: () => _cancelOrder(order),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.red.shade700,
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: const Text("Cancel Order", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                    ),
+                                  const SizedBox(width: 6),
+                                  const Text("Track Order", style: TextStyle(color: Color(0xFF2E7D32), fontWeight: FontWeight.bold, fontSize: 12)),
+                                  const SizedBox(width: 4),
+                                  const Icon(Icons.arrow_forward_ios, size: 12, color: Color(0xFF2E7D32)),
                                 ],
                               ),
                             ],
@@ -228,6 +296,7 @@ class _OrdersTabState extends State<OrdersTab> {
                   ),
                 );
               },
+              ),
             ),
     );
   }

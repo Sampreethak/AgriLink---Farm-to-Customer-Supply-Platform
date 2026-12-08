@@ -1945,6 +1945,59 @@ def update_order_status(order_id: str, payload: StatusUpdatePayload):
             print(f"[RDS] Error updating order status: {e}")
     return {"status": "success", "order_id": order_id, "new_status": payload.status, "driver_name": payload.driver_name}
 
+
+@app.post("/api/v1/orders/{order_id}/cancel")
+def cancel_order(order_id: str):
+    order = next((o for o in ACTIVE_ORDERS if o["order_id"] == order_id), None)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    current_status = str(order.get("status", "")).upper()
+    if current_status == "DELIVERED":
+        raise HTTPException(status_code=400, detail="Delivered orders cannot be cancelled.")
+    if current_status == "CANCELLED":
+        return {"status": "success", "order_id": order_id, "new_status": "CANCELLED"}
+
+    created_raw = str(order.get("created_at") or "").strip()
+    if created_raw and created_raw != "Recent":
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                created_dt = datetime.datetime.strptime(created_raw, fmt)
+                if (datetime.datetime.now() - created_dt).total_seconds() > 86400:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Orders can only be cancelled within 24 hours of placement.",
+                    )
+                break
+            except ValueError:
+                continue
+
+    order["status"] = "CANCELLED"
+    # Restore stock quantity if listing exists
+    listing_id = order.get("listing_id")
+    qty = float(order.get("quantity") or 0)
+    if listing_id and qty > 0:
+        for l in MOCK_LISTINGS:
+            if l.get("id") == listing_id or l.get("rds_id") == listing_id:
+                l["available_quantity"] = float(l.get("available_quantity", 0)) + qty
+                l["in_stock"] = l["available_quantity"] > 0
+                l["status"] = "ACTIVE" if l["in_stock"] else "OUT_OF_STOCK"
+                rds_update_listing_stock(l)
+                break
+
+    conn = get_rds_connection()
+    if conn:
+        try:
+            cur = conn.cursor()
+            cur.execute("UPDATE public.orders SET status = 'CANCELLED' WHERE order_id = %s", (order_id,))
+            conn.commit()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            print(f"[RDS] Error cancelling order: {e}")
+
+    return {"status": "success", "order_id": order_id, "new_status": "CANCELLED"}
+
 @app.put("/api/v1/products/{product_id}")
 @app.put("/api/v1/listings/{product_id}")
 def update_product(product_id: int, item: ListingCreate):

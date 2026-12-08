@@ -183,81 +183,6 @@ class _JobBoardTabState extends State<JobBoardTab> {
     if (mounted) setState(() {});
   }
 
-  Future<bool> _promptAndVerifyOtp(String orderId, String otpType, {String? driverName}) async {
-    final otpCtrl = TextEditingController();
-    final isPickup = otpType == 'PICKUP';
-    final enteredOtp = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(isPickup ? 'Verify Farmer Pickup OTP' : 'Verify Customer Delivery OTP'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isPickup
-                  ? 'Ask the Farmer for the 4-digit Pickup OTP for Order #$orderId to start transit.'
-                  : 'Ask the Customer for the 4-digit Delivery OTP for Order #$orderId to complete delivery.',
-              style: const TextStyle(fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: otpCtrl,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              decoration: const InputDecoration(
-                labelText: '4-Digit OTP',
-                prefixIcon: Icon(Icons.lock_outline),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryGreen, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, otpCtrl.text.trim()),
-            child: const Text('Verify & Proceed'),
-          ),
-        ],
-      ),
-    );
-
-    if (enteredOtp == null || enteredOtp.isEmpty || !mounted) return false;
-
-    try {
-      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
-      final res = await dio.post(
-        '${AppConfig.baseUrl}/orders/$orderId/verify-otp',
-        data: {
-          'otp_type': otpType,
-          'otp': enteredOtp,
-          if (driverName != null && driverName.isNotEmpty) 'driver_name': driverName,
-        },
-      );
-      if (res.statusCode == 200) {
-        final newStatus = isPickup ? 'IN_TRANSIT' : 'DELIVERED';
-        for (final j in _backendJobs) {
-          if (j.orderId == orderId) {
-            j.status = newStatus;
-          }
-        }
-        _platformState.updateOrderStatus(orderId, newStatus, driverName: driverName);
-        if (mounted) setState(() {});
-        return true;
-      }
-    } on DioException catch (e) {
-      final detail = (e.response?.data is Map) ? (e.response?.data['detail'] ?? 'Invalid OTP') : 'OTP verification failed';
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: Colors.red, content: Text(detail.toString())),
-        );
-      }
-      return false;
-    } catch (_) {}
-    return false;
-  }
-
   Future<void> _updateOrderStatusEverywhere(String orderId, String newStatus, {String? driverName}) async {
     for (final j in _backendJobs) {
       if (j.orderId == orderId) {
@@ -349,11 +274,17 @@ class _JobBoardTabState extends State<JobBoardTab> {
     final localJobs = _platformState.getDeliveryJobBoard();
     final seenIds = localJobs.map((j) => j.orderId).toSet();
     final liveJobs = [
-      ..._backendJobs.where((j) => !seenIds.contains(j.orderId) && j.status != 'DELIVERED'),
-      ...localJobs,
+      ..._backendJobs.where((j) => !seenIds.contains(j.orderId) && j.status != 'DELIVERED' && j.status != 'CANCELLED'),
+      ...localJobs.where((j) => j.status != 'CANCELLED'),
+    ];
+    final localPast = _platformState.allOrders.where((o) => o.status == 'DELIVERED' || o.status == 'CANCELLED').toList();
+    final seenPastIds = localPast.map((o) => o.orderId).toSet();
+    final deliveredJobs = [
+      ...localPast,
+      ..._backendJobs.where((j) => (j.status == 'DELIVERED' || j.status == 'CANCELLED') && !seenPastIds.contains(j.orderId)),
     ];
 
-    if (liveJobs.isEmpty) {
+    if (liveJobs.isEmpty && deliveredJobs.isEmpty) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -373,11 +304,13 @@ class _JobBoardTabState extends State<JobBoardTab> {
       );
     }
 
+    final combinedItems = [...liveJobs, ...deliveredJobs];
+
     return RefreshIndicator(
       onRefresh: _fetchBackendOrders,
       child: ListView.builder(
         padding: const EdgeInsets.all(16),
-        itemCount: liveJobs.length + 1,
+        itemCount: combinedItems.length + 1,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Padding(
@@ -386,7 +319,7 @@ class _JobBoardTabState extends State<JobBoardTab> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    "Available Deliveries (${liveJobs.length})",
+                    "Deliveries (${liveJobs.length} Active • ${deliveredJobs.length} Past)",
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                   ),
                   TextButton.icon(
@@ -398,37 +331,59 @@ class _JobBoardTabState extends State<JobBoardTab> {
               ),
             );
           }
-          final job = liveJobs[index - 1];
-        final payout = job.deliveryPayout > 0 ? "₹${job.deliveryPayout.toStringAsFixed(0)}" : "₹250";
-        final itemsSummary = "${job.items.length} Produce Item(s) (${job.items.map((i) => i.cropName).join(', ')})";
-        final isAssigned = job.status == 'IN_TRANSIT';
+          final job = combinedItems[index - 1];
+          final bool isDelivered = job.status == 'DELIVERED' || job.status == 'CANCELLED';
+          final bool isCancelled = job.status == 'CANCELLED';
+          final payout = job.deliveryPayout > 0 ? "₹${job.deliveryPayout.toStringAsFixed(0)}" : "₹250";
+          final itemsSummary = "${job.items.length} Produce Item(s) (${job.items.map((i) => i.cropName).join(', ')})";
+          final isAssigned = job.status == 'IN_TRANSIT';
 
-        return Card(
-          margin: const EdgeInsets.only(bottom: 15),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text("Order #${job.orderId}", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.green.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.green.shade200),
-                      ),
-                      child: Text(
-                        "14% Logistics Share: $payout",
-                        style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontSize: 13),
-                      ),
-                    ),
-                  ],
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (index - 1 == liveJobs.length && deliveredJobs.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(top: liveJobs.isNotEmpty ? 12 : 0, bottom: 10),
+                  child: Text(
+                    "Previous Delivered Orders (${deliveredJobs.length})",
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1B5E20)),
+                  ),
                 ),
+              Card(
+                margin: const EdgeInsets.only(bottom: 15),
+                color: isDelivered ? const Color(0xFFF5F8F5) : null,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text("Order #${job.orderId}", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isCancelled
+                                  ? Colors.red.shade50
+                                  : (isDelivered ? Colors.green.shade100 : Colors.green.shade50),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: isCancelled ? Colors.red.shade200 : Colors.green.shade200),
+                            ),
+                            child: Text(
+                              isCancelled
+                                  ? "CANCELLED"
+                                  : (isDelivered ? "DELIVERED • $payout" : "14% Logistics Share: $payout"),
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: isCancelled ? Colors.red.shade700 : Colors.green,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                 const Divider(height: 20),
                 _locationRow(Icons.radio_button_checked, "Pickup: Mandya Agro Hub / ${job.items.firstOrNull?.farmerName ?? 'Cluster Farm'}", Colors.orange),
                 const SizedBox(height: 8),
@@ -443,68 +398,73 @@ class _JobBoardTabState extends State<JobBoardTab> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    if (!isAssigned)
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          icon: const Icon(Icons.check, size: 16),
-                          label: const Text("Accept Delivery Trip"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primaryGreen,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          onPressed: () async {
-                            final ok = await _promptAndVerifyOtp(
-                              job.orderId,
-                              'PICKUP',
-                              driverName: _platformState.currentUser.fullName,
-                            );
-                            if (ok && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  backgroundColor: AppColors.primaryGreen,
-                                  content: Text("Pickup OTP verified! Order #${job.orderId} is now IN TRANSIT."),
-                                ),
+                if (!isDelivered) ...[
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      if (!isAssigned)
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            icon: const Icon(Icons.check, size: 16),
+                            label: const Text("Accept & Start Pickup"),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primaryGreen,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            onPressed: () async {
+                              final driverName = _platformState.currentUser.fullName;
+                              await _updateOrderStatusEverywhere(
+                                job.orderId,
+                                'IN_TRANSIT',
+                                driverName: driverName,
                               );
-                            }
-                          },
-                        ),
-                      )
-                    else ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          icon: const Icon(Icons.done_all, size: 16),
-                          label: const Text("Complete & Mark Delivered"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.blue.shade700,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: AppColors.primaryGreen,
+                                    content: Text("Order #${job.orderId} accepted! Now IN TRANSIT."),
+                                  ),
+                                );
+                              }
+                            },
                           ),
-                          onPressed: () async {
-                            final ok = await _promptAndVerifyOtp(job.orderId, 'DELIVERY');
-                            if (ok && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  backgroundColor: Colors.green,
-                                  content: Text("Delivery OTP verified! Order #${job.orderId} DELIVERED ($payout credited)."),
-                                ),
-                              );
-                            }
-                          },
+                        )
+                      else ...[
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            icon: const Icon(Icons.done_all, size: 16),
+                            label: const Text("Complete & Mark Delivered"),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.blue.shade700,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            onPressed: () async {
+                              await _updateOrderStatusEverywhere(job.orderId, 'DELIVERED');
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: Colors.green,
+                                    content: Text("Order #${job.orderId} DELIVERED ($payout credited)."),
+                                  ),
+                                );
+                              }
+                            },
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
-                ),
+                  ),
+                ],
               ],
             ),
           ),
-        );
+        ),
+            ],
+          );
       },
       ),
     );
@@ -613,56 +573,145 @@ class ActiveDeliveryTab extends StatelessWidget {
 // ----------------------------------------------------
 // Tab 3: Delivery Earnings (14% Logistics Share)
 // ----------------------------------------------------
-class DeliveryEarningsTab extends StatelessWidget {
+class DeliveryEarningsTab extends StatefulWidget {
   const DeliveryEarningsTab({super.key});
+
+  @override
+  State<DeliveryEarningsTab> createState() => _DeliveryEarningsTabState();
+}
+
+class _DeliveryEarningsTabState extends State<DeliveryEarningsTab> {
+  List<Map<String, dynamic>> _backendDelivered = [];
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDeliveredHistory();
+  }
+
+  Future<void> _loadDeliveredHistory() async {
+    setState(() => _loading = true);
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+      final res = await dio.get('${AppConfig.baseUrl}/orders');
+      if (res.statusCode == 200 && res.data is Map && res.data['orders'] is List) {
+        final raw = res.data['orders'] as List;
+        final delivered = raw
+            .where((o) => o is Map && (o['status']?.toString().toUpperCase() == 'DELIVERED'))
+            .map<Map<String, dynamic>>((o) => Map<String, dynamic>.from(o as Map))
+            .toList();
+        if (mounted) setState(() => _backendDelivered = delivered);
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = PlatformState();
-    final earnings = state.getDeliveryTotalEarnings();
-    final completedTrips = state.allOrders.where((o) => o.status == 'DELIVERED').length;
+    final localDelivered = state.allOrders.where((o) => o.status == 'DELIVERED').toList();
+    final seenIds = localDelivered.map((o) => o.orderId).toSet();
+    final extraBackend = _backendDelivered.where((o) => !seenIds.contains(o['order_id']?.toString() ?? '')).toList();
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text("Logistics Earnings & Escrow", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 15),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.mintLight,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.primaryGreen.withValues(alpha: 0.3)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final double localEarnings = state.getDeliveryTotalEarnings();
+    final double backendEarnings = extraBackend.fold<double>(
+      0.0,
+      (sum, o) => sum + ((o['delivery_payout'] as num?)?.toDouble() ?? (((o['total_amount'] as num?)?.toDouble() ?? 0.0) * 0.14)),
+    );
+    final earnings = localEarnings + backendEarnings;
+    final completedTrips = localDelivered.length + extraBackend.length;
+
+    return RefreshIndicator(
+      onRefresh: _loadDeliveredHistory,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text("Total 14% Logistics Payout", style: TextStyle(fontSize: 13, color: Colors.grey)),
-                const SizedBox(height: 4),
-                Text("₹${earnings.toStringAsFixed(2)}", style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: AppColors.primaryGreen)),
-                const SizedBox(height: 8),
-                Text("Settled for $completedTrips cold-corridor delivery trips.", style: const TextStyle(fontSize: 12)),
+                const Text("Logistics Earnings & Escrow", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                IconButton(
+                  onPressed: _loading ? null : _loadDeliveredHistory,
+                  icon: const Icon(Icons.refresh),
+                  tooltip: 'Refresh History',
+                ),
               ],
             ),
-          ),
-          const SizedBox(height: 20),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.analytics, color: Colors.green),
-              title: const Text("APMC Dynamic Pricing Simulator"),
-              subtitle: const Text("View logistics share calculation per km/kg"),
-              trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const FairPricingScreen()),
-                );
-              },
+            const SizedBox(height: 15),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.mintLight,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.primaryGreen.withValues(alpha: 0.3)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text("Total 14% Logistics Payout", style: TextStyle(fontSize: 13, color: Colors.grey)),
+                  const SizedBox(height: 4),
+                  Text("₹${earnings.toStringAsFixed(2)}", style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: AppColors.primaryGreen)),
+                  const SizedBox(height: 8),
+                  Text("Settled for $completedTrips cold-corridor delivery trips.", style: const TextStyle(fontSize: 12)),
+                ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 20),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.analytics, color: Colors.green),
+                title: const Text("APMC Dynamic Pricing Simulator"),
+                subtitle: const Text("View logistics share calculation per km/kg"),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const FairPricingScreen()),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text("Completed Delivery History ($completedTrips)", style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
+            if (completedTrips == 0)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text("No completed deliveries yet.", style: TextStyle(color: Colors.grey)),
+                ),
+              )
+            else ...[
+              ...localDelivered.map((o) => Card(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: ListTile(
+                      leading: const Icon(Icons.check_circle, color: Colors.green),
+                      title: Text("Order #${o.orderId} • ${o.customerName}"),
+                      subtitle: Text("${o.deliveryAddress} • ${o.items.map((i) => i.cropName).join(', ')}"),
+                      trailing: Text("+₹${o.deliveryPayout.toStringAsFixed(0)}", style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
+                    ),
+                  )),
+              ...extraBackend.map((o) {
+                final payout = (o['delivery_payout'] as num?)?.toDouble() ?? (((o['total_amount'] as num?)?.toDouble() ?? 0.0) * 0.14);
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    leading: const Icon(Icons.check_circle, color: Colors.green),
+                    title: Text("Order #${o['order_id']} • ${o['customer_name'] ?? 'Customer'}"),
+                    subtitle: Text("${o['delivery_address'] ?? 'Bengaluru'} • ${o['crop_name'] ?? 'Produce'} (${o['created_at'] ?? 'Recent'})"),
+                    trailing: Text("+₹${payout.toStringAsFixed(0)}", style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
+                  ),
+                );
+              }),
+            ],
+          ],
+        ),
       ),
     );
   }

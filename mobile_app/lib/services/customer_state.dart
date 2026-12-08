@@ -33,7 +33,7 @@ class CustomerOrderModel {
   final List<CartItemModel> items;
   final double totalAmount;
   final String date;
-  final String status;
+  String status;
   final String paymentMethod;
   final String address;
   final String? deliveryOtp;

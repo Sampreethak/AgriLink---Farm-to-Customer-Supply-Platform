@@ -1,8 +1,10 @@
 import '../auth/login_screen.dart';
 import '../../services/auth_service.dart';
 import '../../services/report_download_service.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../core/colors.dart';
+import '../../core/config.dart';
 import '../../services/platform_state.dart';
 import '../customer/fair_pricing_screen.dart';
 import '../../widgets/role_switcher_tile.dart';
@@ -404,11 +406,65 @@ class _DispatchManagementTabState extends State<DispatchManagementTab> {
   final PlatformState _platformState = PlatformState();
   final List<String> deliveryDrivers = ["Raju (Express Cold Fleet)", "Karthik S. (Electric Loader)", "Manjunath (Pickup Truck)"];
   String selectedDriver = "Raju (Express Cold Fleet)";
+  List<PlatformOrder> _backendOrders = [];
+  bool _isLoadingOrders = false;
 
   @override
   void initState() {
     super.initState();
     _platformState.addListener(_onPlatformChange);
+    _fetchBackendOrders();
+  }
+
+  Future<void> _fetchBackendOrders() async {
+    setState(() => _isLoadingOrders = true);
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+      final res = await dio.get('${AppConfig.baseUrl}/orders');
+      if (res.statusCode == 200 && res.data is Map && res.data['orders'] is List) {
+        final raw = res.data['orders'] as List;
+        final mapped = raw.map<PlatformOrder>((o) {
+          final total = (o['total_amount'] as num?)?.toDouble() ?? 0.0;
+          final qty = (o['quantity'] as num?)?.toDouble() ?? 1.0;
+          final unitPrice = (o['unit_price'] as num?)?.toDouble() ?? 30.0;
+          final cropName = o['crop_name']?.toString() ?? 'Fresh Produce';
+          final farmerName = o['farmer_name']?.toString() ?? 'Cluster Farm';
+          return PlatformOrder(
+            orderId: o['order_id']?.toString() ?? 'ORD-LIVE',
+            customerId: o['buyer_id']?.toString() ?? '',
+            customerName: o['customer_name']?.toString() ?? 'Customer',
+            customerEmail: '',
+            deliveryAddress: o['delivery_address']?.toString() ?? 'Bengaluru',
+            paymentMethod: o['payment_method']?.toString() ?? 'RAZORPAY',
+            items: [
+              PlatformOrderItem(
+                id: o['listing_id']?.toString() ?? cropName,
+                cropName: cropName,
+                title: cropName,
+                quantity: qty,
+                pricePerKg: unitPrice,
+                farmerName: farmerName,
+                imageUrl: '',
+              ),
+            ],
+            totalAmount: total,
+            farmerPayout: total * 0.68,
+            aggregatorShare: total * 0.10,
+            deliveryPayout: (o['delivery_payout'] as num?)?.toDouble() ?? (total * 0.14),
+            platformFee: total * 0.08,
+            status: (o['status']?.toString() == 'PAID' || o['status']?.toString() == 'CONFIRMED')
+                ? 'CONFIRMED'
+                : (o['status']?.toString() ?? 'CONFIRMED'),
+            assignedDriver: (o['driver_name'] ?? '').toString().isNotEmpty ? o['driver_name'].toString() : null,
+            createdAt: DateTime.now(),
+          );
+        }).toList();
+        if (mounted) setState(() => _backendOrders = mapped);
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _isLoadingOrders = false);
+    }
   }
 
   @override
@@ -423,17 +479,37 @@ class _DispatchManagementTabState extends State<DispatchManagementTab> {
 
   @override
   Widget build(BuildContext context) {
-    final liveOrders = _platformState.getAggregatorOrders();
+    final localOrders = _platformState.getAggregatorOrders();
+    final seenIds = localOrders.map((o) => o.orderId).toSet();
+    final liveOrders = [
+      ...localOrders,
+      ..._backendOrders.where((o) => !seenIds.contains(o.orderId)),
+    ];
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text("Live Customer Order Dispatch", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 5),
-          const Text("Real-time orders placed by customers automatically pooled for cluster dispatch.", style: TextStyle(color: Colors.grey, fontSize: 13)),
-          const SizedBox(height: 15),
+    return RefreshIndicator(
+      onRefresh: _fetchBackendOrders,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Expanded(
+                  child: Text("Cluster Order Dispatch & History", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                ),
+                IconButton(
+                  onPressed: _isLoadingOrders ? null : _fetchBackendOrders,
+                  icon: const Icon(Icons.refresh),
+                  tooltip: 'Refresh Orders',
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            const Text("Live and previous customer orders pooled for cluster dispatch.", style: TextStyle(color: Colors.grey, fontSize: 13)),
+            const SizedBox(height: 15),
 
           if (liveOrders.isEmpty)
             const Center(child: Text("No orders waiting for dispatch"))
@@ -462,12 +538,16 @@ class _DispatchManagementTabState extends State<DispatchManagementTab> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
-                                color: Colors.green.shade100,
+                                color: order.status == 'CANCELLED' ? Colors.red.shade50 : Colors.green.shade100,
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
                                 order.status,
-                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.green.shade800),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: order.status == 'CANCELLED' ? Colors.red.shade700 : Colors.green.shade800,
+                                ),
                               ),
                             ),
                           ],
@@ -492,7 +572,7 @@ class _DispatchManagementTabState extends State<DispatchManagementTab> {
                                 style: const TextStyle(fontSize: 11, color: Colors.grey),
                               ),
                             ),
-                            if (order.status != 'DELIVERED')
+                            if (order.status != 'DELIVERED' && order.status != 'CANCELLED')
                               ElevatedButton(
                                 onPressed: () {
                                   _platformState.updateOrderStatus(order.orderId, 'IN_TRANSIT', driverName: selectedDriver);
@@ -516,6 +596,7 @@ class _DispatchManagementTabState extends State<DispatchManagementTab> {
               },
             ),
         ],
+      ),
       ),
     );
   }
