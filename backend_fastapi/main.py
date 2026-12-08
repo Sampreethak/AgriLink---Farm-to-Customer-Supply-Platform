@@ -1118,27 +1118,34 @@ CROP_IMAGE_MAP = {
     "banana": "https://images.unsplash.com/photo-1571771894821-ce9b6c11b08e?w=500",
     "honey": "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?w=500",
     "garlic": "https://images.unsplash.com/photo-1540148426945-6cf22a6b2383?w=500",
-    "ginger": "https://images.unsplash.com/photo-1615485290382-441e4d049cb5?w=500",
+    "ginger": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Fresh_Ginger_Root.jpg/500px-Fresh_Ginger_Root.jpg",
     "mango": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/74/Mangos_-_single_and_halved.jpg/330px-Mangos_-_single_and_halved.jpg",
     "papaya": "https://images.unsplash.com/photo-1526318897912-3283331804f1?w=500",
     "pomegranate": "https://images.unsplash.com/photo-1553530666-ba11a7da3888?w=500",
     "grapes": "https://images.unsplash.com/photo-1537640538966-79f369143f8f?w=500",
-    "chilli": "https://images.unsplash.com/photo-1588252303782-cb80119abd6d?w=500",
+    "chilli": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/15/Serranochilis.jpg/330px-Serranochilis.jpg",
     "capsicum": "https://images.unsplash.com/photo-1563565375-f3fdfdbefa83?w=500",
     "palak": "https://images.unsplash.com/photo-1576045057995-568f588f82fb?w=500",
     "spinach": "https://images.unsplash.com/photo-1576045057995-568f588f82fb?w=500",
     "coriander": "https://images.unsplash.com/photo-1608797178974-15b35a6018b3?w=500",
     "mint": "https://images.unsplash.com/photo-1628556270448-4d4e4148e1b1?w=500",
-    "peas": "https://images.unsplash.com/photo-1587735243615-c03f25aaff15?w=500",
+    "peas": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bc/Doperwt_rijserwt_peulen_Pisum_sativum.jpg/330px-Doperwt_rijserwt_peulen_Pisum_sativum.jpg",
 }
 
 _DYNAMIC_CROP_IMAGE_CACHE: Dict[str, str] = {}
 
 def _resolve_crop_image(crop_name: str, provided_url: Optional[str]) -> str:
     default_tomato = "photo-1592924357228-91a4daadcfea"
+    broken_ids = (
+        "photo-1615485290382",  # broccoli mistakenly used for ginger
+        "photo-1588252303782",  # red chilli mistakenly used for green chilli
+        "photo-1587735243615",  # orange mistakenly used for green peas
+    )
     c_raw = (crop_name or "").strip()
     c_low = c_raw.lower()
-    if provided_url and not (default_tomato in provided_url and "tomato" not in c_low):
+    is_default_tomato = default_tomato in (provided_url or "") and "tomato" not in c_low
+    is_known_broken = any(b in (provided_url or "") for b in broken_ids)
+    if provided_url and not is_default_tomato and not is_known_broken:
         return provided_url
     for k, url in CROP_IMAGE_MAP.items():
         if k in c_low:
