@@ -38,6 +38,7 @@ class _HomeTabState extends State<HomeTab> {
   bool _inStockOnly = false;
   bool _organicOnly = false;
   double? _desiredQuantity;
+  String _filterCrop = "";
   List<Map<String, dynamic>> _quantityFulfillmentRecs = [];
   bool _isLoadingFulfillment = false;
   final TextEditingController _searchController = TextEditingController();
@@ -367,6 +368,7 @@ class _HomeTabState extends State<HomeTab> {
   Widget build(BuildContext context) {
     // Filter products based on active Search Query, Category, and Manual Filters
     final q = searchQuery.trim().toLowerCase();
+    final fc = _filterCrop.trim().toLowerCase();
     final filteredProducts = _allProducts.where((product) {
       final name = product['name'].toString().toLowerCase();
       final cropName = (product['crop_name'] ?? '').toString().toLowerCase();
@@ -375,6 +377,9 @@ class _HomeTabState extends State<HomeTab> {
           name.contains(q) ||
           cropName.contains(q) ||
           farmer.contains(q);
+      final matchesCropFilter = fc.isEmpty ||
+          name.contains(fc) ||
+          cropName.contains(fc);
       final matchesCategory = selectedCategory == "All" ||
           product['category'].toString().toLowerCase() == selectedCategory.toLowerCase();
       final priceVal = _parsePrice(product['price']);
@@ -385,6 +390,7 @@ class _HomeTabState extends State<HomeTab> {
       final matchesStock = !_inStockOnly || inStock == true;
       final matchesOrganic = !_organicOnly || name.contains('organic');
       return matchesSearch &&
+          matchesCropFilter &&
           matchesCategory &&
           matchesPrice &&
           matchesRating &&
@@ -628,6 +634,7 @@ class _HomeTabState extends State<HomeTab> {
       _minRating > 0.0 ||
       _inStockOnly ||
       _organicOnly ||
+      _filterCrop.trim().isNotEmpty ||
       (_desiredQuantity != null && _desiredQuantity! > 0);
 
   int get _activeFilterCount {
@@ -638,6 +645,7 @@ class _HomeTabState extends State<HomeTab> {
     if (_minRating > 0.0) count++;
     if (_inStockOnly) count++;
     if (_organicOnly) count++;
+    if (_filterCrop.trim().isNotEmpty) count++;
     if (_desiredQuantity != null && _desiredQuantity! > 0) count++;
     return count;
   }
@@ -656,6 +664,7 @@ class _HomeTabState extends State<HomeTab> {
       _minRating = 0.0;
       _inStockOnly = false;
       _organicOnly = false;
+      _filterCrop = "";
       _desiredQuantity = null;
       _quantityFulfillmentRecs = [];
     });
@@ -670,10 +679,13 @@ class _HomeTabState extends State<HomeTab> {
     setState(() => _isLoadingFulfillment = true);
     try {
       final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 6)));
+      final cropFilter = _filterCrop.trim().isNotEmpty
+          ? _filterCrop.trim()
+          : searchQuery.trim();
       final res = await dio.post(
         '${AppConfig.baseUrl}/recommendations/fulfill-quantity',
         data: {
-          if (searchQuery.trim().isNotEmpty) 'crop_name': searchQuery.trim(),
+          if (cropFilter.isNotEmpty) 'crop_name': cropFilter,
           'required_quantity': qty,
           if (_maxPrice != null) 'max_price_per_kg': _maxPrice,
         },
@@ -697,6 +709,8 @@ class _HomeTabState extends State<HomeTab> {
     double tempMinRating = _minRating;
     bool tempInStockOnly = _inStockOnly;
     bool tempOrganicOnly = _organicOnly;
+    String tempFilterCrop = _filterCrop;
+    final cropController = TextEditingController(text: tempFilterCrop);
     double? tempDesiredQty = _desiredQuantity;
     final qtyController = TextEditingController(
       text: tempDesiredQty != null ? tempDesiredQty.toStringAsFixed(0) : '',
@@ -751,6 +765,8 @@ class _HomeTabState extends State<HomeTab> {
                               tempMinRating = 0.0;
                               tempInStockOnly = false;
                               tempOrganicOnly = false;
+                              tempFilterCrop = "";
+                              cropController.clear();
                               tempDesiredQty = null;
                               qtyController.clear();
                             });
@@ -760,6 +776,23 @@ class _HomeTabState extends State<HomeTab> {
                       ],
                     ),
                     const SizedBox(height: 12),
+                    const Text("Particular Crop (Optional)", style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: cropController,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        hintText: "e.g. Tomato, Onion, Ragi",
+                        prefixIcon: Icon(Icons.eco_outlined, size: 18),
+                        isDense: true,
+                      ),
+                      onChanged: (val) {
+                        setModalState(() {
+                          tempFilterCrop = val;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 14),
                     const Text("Category", style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
                     const SizedBox(height: 8),
                     Wrap(
@@ -919,6 +952,7 @@ class _HomeTabState extends State<HomeTab> {
                             _minRating = tempMinRating;
                             _inStockOnly = tempInStockOnly;
                             _organicOnly = tempOrganicOnly;
+                            _filterCrop = tempFilterCrop.trim();
                             _desiredQuantity = tempDesiredQty;
                           });
                           Navigator.pop(ctx);
