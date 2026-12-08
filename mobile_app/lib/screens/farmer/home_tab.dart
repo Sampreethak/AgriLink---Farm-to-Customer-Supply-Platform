@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/platform_state.dart';
+import '../../services/product_service.dart';
+import '../../services/order_service.dart';
 import '../../services/recommendation_service.dart';
 import '../customer/fair_pricing_screen.dart';
 import 'earnings_screen.dart';
@@ -16,6 +18,8 @@ class HomeTab extends StatefulWidget {
 
 class _HomeTabState extends State<HomeTab> {
   final PlatformState _platformState = PlatformState();
+  final ProductService _productService = ProductService();
+  final OrderService _orderService = OrderService();
   final RecommendationService _recService = RecommendationService();
 
   Map<String, dynamic> _stats = {
@@ -49,24 +53,78 @@ class _HomeTabState extends State<HomeTab> {
     try {
       final user = _platformState.currentUser;
       final farmerName = user.fullName;
+      final cleanFarmer = farmerName.trim().toLowerCase();
       final syncedOrders = _platformState.getFarmerOrders(farmerName);
-      final farmerEarnings = _platformState.getFarmerTotalEarnings(farmerName);
       final farmerProducts = _platformState.getProductsForFarmer(farmerName);
 
-      final isSeedAccount = farmerName.toLowerCase().contains("ramesh") || user.id == "11111111-1111-1111-1111-111111111111";
+      // Fetch live products from backend / AWS RDS for this farmer
+      final Set<String> productKeys = farmerProducts
+          .map((p) => (p['name'] ?? p['id']).toString().trim().toLowerCase())
+          .toSet();
+      try {
+        final pData = await _productService.getProducts(limit: 50);
+        final rawProds = pData['products'] as List<dynamic>? ?? [];
+        for (final p in rawProds) {
+          final fName = (p['farmer_name'] ?? '').toString().trim().toLowerCase();
+          if (fName.isNotEmpty &&
+              cleanFarmer.isNotEmpty &&
+              (fName == cleanFarmer || fName.contains(cleanFarmer) || cleanFarmer.contains(fName))) {
+            final key = (p['name'] ?? p['title'] ?? p['id']).toString().trim().toLowerCase();
+            if (key.isNotEmpty) productKeys.add(key);
+          }
+        }
+      } catch (_) {}
 
-      final pendingCount = syncedOrders.where((o) => o.status != 'DELIVERED').length;
+      // Fetch live orders from backend for this farmer
+      final Map<String, Map<String, dynamic>> mergedOrders = {};
+      for (final o in syncedOrders) {
+        mergedOrders[o.orderId] = {
+          'status': o.status.toUpperCase(),
+          'payout': o.farmerPayout,
+        };
+      }
+      try {
+        final rawOrders = await _orderService.getFarmerOrders();
+        for (final o in rawOrders) {
+          if (o is! Map) continue;
+          final fName = (o['farmer_name'] ?? '').toString().trim().toLowerCase();
+          if (fName.isEmpty ||
+              cleanFarmer.isEmpty ||
+              fName == cleanFarmer ||
+              fName.contains(cleanFarmer) ||
+              cleanFarmer.contains(fName)) {
+            final oid = (o['order_id'] ?? o['id'] ?? '').toString();
+            if (oid.isNotEmpty && !mergedOrders.containsKey(oid)) {
+              final total = (o['total_amount'] as num?)?.toDouble() ?? 0.0;
+              mergedOrders[oid] = {
+                'status': (o['status'] ?? 'CONFIRMED').toString().toUpperCase(),
+                'payout': total * 0.68,
+              };
+            }
+          }
+        }
+      } catch (_) {}
 
-      final displayEarnings = farmerEarnings > 0 
-          ? '₹${farmerEarnings.toStringAsFixed(0)}' 
+      final pendingCount = mergedOrders.values
+          .where((o) => o['status'] != 'DELIVERED' && o['status'] != 'CANCELLED')
+          .length;
+      final totalEarnings = mergedOrders.values.fold<double>(
+        0.0,
+        (sum, o) => sum + ((o['payout'] as num?)?.toDouble() ?? 0.0),
+      );
+
+      final isSeedAccount = cleanFarmer.contains("ramesh") || user.id == "11111111-1111-1111-1111-111111111111";
+
+      final displayEarnings = totalEarnings > 0
+          ? '₹${totalEarnings.toStringAsFixed(0)}'
           : (isSeedAccount ? '₹2,584' : '₹0');
 
-      final displayOrders = syncedOrders.isNotEmpty
+      final displayOrders = mergedOrders.isNotEmpty
           ? pendingCount.toString()
           : (isSeedAccount ? '2' : '0');
 
-      final displayProducts = farmerProducts.isNotEmpty
-          ? '${farmerProducts.length} Crops'
+      final displayProducts = productKeys.isNotEmpty
+          ? '${productKeys.length} ${productKeys.length == 1 ? 'Crop' : 'Crops'}'
           : (isSeedAccount ? '6 Crops' : '0 Crops');
 
       // Fetch AI Demand Crop Opportunities
