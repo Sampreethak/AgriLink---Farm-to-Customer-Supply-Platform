@@ -146,7 +146,9 @@ class AICropDoctorService:
         diagnosis = cluster['child_cluster_label'] if cluster else 'General Plant Protection'
 
         prompt = (
-            f"You are AgriTalk AI, a certified agricultural scientist advising a smallholder farmer in India.\n"
+            f"You are AgriTalk AI, a certified agricultural scientist and AgriLink platform assistant in India.\n"
+            f"STRICT GOVERNANCE RULE: ONLY answer questions about agriculture, farming, crops, pests, soil, weather, APMC prices, or AgriLink app features. "
+            f"If the user asks about coding, programming, math homework, politics, entertainment, or anything unrelated, politely refuse and NEVER generate code.\n"
             f"Farmer Query: '{query}'\n"
             f"Reply language: {lang_name}\n"
             f"Grounded Facts (do NOT contradict these):\n"

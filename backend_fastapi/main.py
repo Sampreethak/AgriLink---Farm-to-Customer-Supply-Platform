@@ -40,6 +40,9 @@ except Exception as e:
     print(f"Farmer NLP Query Engine load warning: {e}")
     nlp_engine = None
 
+if nlp_engine and pricing_predictor:
+    nlp_engine.pricing_predictor = pricing_predictor
+
 
 
 try:
@@ -2972,6 +2975,14 @@ def process_nlp_query(req: NLPQueryRequest):
                         for l in live_matches
                     )
                     res["response"] = f"{res.get('response', '').rstrip()}\n\n🛒 **Live Marketplace Stock & Prices:**\n{live_lines}"
+            elif res.get("intent") == "ORDER_PAYOUT_HISTORY" and ACTIVE_ORDERS:
+                recent_orders = ACTIVE_ORDERS[:5]
+                total_val = sum(float(o.get("total_amount") or 0) for o in ACTIVE_ORDERS if str(o.get("status", "")).upper() != "CANCELLED")
+                order_lines = "\n".join(
+                    f"• **#{o.get('order_id')}**: {o.get('crop_name')} ({o.get('quantity')} kg) — ₹{o.get('total_amount')} [{o.get('status')}]"
+                    for o in recent_orders
+                )
+                res["response"] = f"{res.get('response', '').rstrip()}\n\n📦 **Live Database Orders ({len(ACTIVE_ORDERS)} total, ₹{total_val:,.0f} active value):**\n{order_lines}"
             return res
         except Exception as e:
             print(f"NLP Query processing error: {e}")

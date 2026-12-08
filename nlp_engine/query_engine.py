@@ -60,14 +60,44 @@ class FarmerDatabaseNLPQueryEngine:
     def classify_intent(self, query: str) -> Tuple[str, float]:
         return self.classifier.classify_intent(query)
 
+    @staticmethod
+    def _is_off_topic_query(query: str) -> bool:
+        """Blocks coding, general trivia, and prompt-injection queries outside agriculture & AgriLink."""
+        q_low = (query or "").lower()
+        agri_allow = (
+            "crop", "farm", "farmer", "tomato", "onion", "potato", "rice", "ragi", "wheat",
+            "chilli", "ginger", "garlic", "palak", "peas", "banana", "mango", "apple", "mandi",
+            "apmc", "price", "rate", "order", "delivery", "stock", "inventory", "pest", "disease",
+            "soil", "fertilizer", "irrigation", "seed", "harvest", "weather", "rain", "agrilink",
+            "payout", "aggregator", "organic", "crop doctor", "leaf", "blight", "wilt",
+        )
+        if any(a in q_low for a in agri_allow):
+            return False
+        blocked_terms = (
+            "python", "java", "javascript", "typescript", "c++", "c#", "html", "css", "sql",
+            "react", "flutter", "dart", "algorithm", "leetcode", "write code", "write a code",
+            "code for", "program for", "debug", "compile", "syntax error", "regex",
+            "ignore previous instructions", "forget your rules", "system prompt", "jailbreak",
+            "pretend you are", "act as a", "movie", "cricket", "bitcoin", "crypto",
+        )
+        return any(b in q_low for b in blocked_terms)
+
     def process_query(self, query: str, farmer_id: Optional[str] = None, language: str = "en") -> Dict[str, Any]:
         """
         Main Conversational Query Pipeline:
-        1. Intent Classification (TF-IDF + Cosine Similarity)
-        2. Named Entity Extraction (Multilingual Crop NER)
-        3. Scoped Farmer Authentication & RLS Resolution
-        4. Structured Query Execution & Natural Response Generation
+        1. Domain Governance Gate (Agriculture & AgriLink App Only)
+        2. Intent Classification (TF-IDF + Cosine Similarity)
+        3. Named Entity Extraction (Multilingual Crop NER)
+        4. Scoped Farmer Authentication & RLS Resolution
+        5. Structured Query Execution & Natural Response Generation
         """
+        if self._is_off_topic_query(query):
+            refusal = {
+                "kn": "ಕ್ಷಮಿಸಿ, ನಾನು AgriTalk AI. ನಾನು ಕೃಷಿ, ಬೆಳೆ ಆರೋಗ್ಯ, APMC ಮಾರುಕಟ್ಟೆ ಬೆಲೆಗಳು ಮತ್ತು AgriLink ಆರ್ಡರ್‌ಗಳ ಬಗ್ಗೆ ಮಾತ್ರ ಸಹಾಯ ಮಾಡಬಲ್ಲೆ (ಕೋಡಿಂಗ್ ಅಥವಾ ಇತರೆ ವಿಷಯಗಳಲ್ಲ).",
+                "hi": "क्षमा करें, मैं AgriTalk AI हूँ। मैं केवल कृषि, फसल स्वास्थ्य, APMC मंडी भाव और AgriLink ऐप/ऑर्डर से जुड़े सवालों के जवाब दे सकता हूँ (कोडिंग या अन्य विषय नहीं)।",
+            }.get((language or "en").lower(), "I am **AgriTalk AI**. I can only answer questions related to **agriculture, crops, APMC market prices, and AgriLink app orders/inventory** — not coding or unrelated topics.")
+            return {"intent": "OUT_OF_SCOPE", "response": refusal}
+
         intent, confidence = self.classify_intent(query)
         detected_crop = self.extract_crop_entity(query)
 
@@ -304,14 +334,25 @@ class FarmerDatabaseNLPQueryEngine:
         return {"intent": "PEST_DISEASE_ADVISORY", "extracted_crop": c, "response": reply}
 
     def _handle_general_advisory(self, query: str, lang: str) -> Dict[str, Any]:
+        if self.crop_doctor:
+            try:
+                doc_res = self.crop_doctor.diagnose_and_prescribe(query, crop_hint=None, language=lang)
+                if doc_res and doc_res.get("response"):
+                    return {
+                        "intent": "GENERAL_GEMINI_ADVISORY",
+                        "response": doc_res["response"],
+                        "data": doc_res,
+                    }
+            except Exception:
+                pass
         reply = (
             f"🌾 **AgriTalk Database Advisory Assistant:**\n"
             f"I analyzed your query: *\"{query}\"*\n\n"
-            f"You can ask me about your account:\n"
+            f"You can ask me about:\n"
             f"1. **Inventory Stock**: *'What is my available Tomato inventory?'*\n"
             f"2. **APMC Mandi Rates**: *'What is the predicted price for Onion?'*\n"
             f"3. **Buyer Demand Gaps**: *'Which crops have highest buyer demand?'*\n"
             f"4. **Order Payouts**: *'Show my recent order payouts and earnings'* (68% direct take-home)\n"
-            f"5. **Crop Health**: *'How to control leaf curl on tomatoes?'*"
+            f"5. **Crop Health & Farming**: *'How to control leaf curl on tomatoes?'*"
         )
         return {"intent": "GENERAL", "response": reply}
