@@ -226,11 +226,11 @@ class _HomeTabState extends State<HomeTab> {
         final listImg = (p['image_urls'] != null && (p['image_urls'] as List).isNotEmpty)
             ? p['image_urls'][0].toString().trim()
             : '';
-        final resolvedImg = singleImg.isNotEmpty
-            ? singleImg
-            : (listImg.isNotEmpty
-                ? listImg
-                : _resolveProduceImage(p['name'] ?? p['crop_name'], _categoryImages[category] ?? _categoryImages['default']!));
+        final rawImg = singleImg.isNotEmpty ? singleImg : listImg;
+        final resolvedImg = _resolveProduceImage(
+          p['name'] ?? p['crop_name'],
+          rawImg.isNotEmpty ? rawImg : (_categoryImages[category] ?? _categoryImages['default']!),
+        );
         return {
           'name': p['name'] ?? p['title'] ?? '',
           'crop_name': p['crop_name'] ?? p['name'] ?? '',

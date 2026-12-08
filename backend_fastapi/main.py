@@ -636,7 +636,7 @@ def rds_load_listings():
                 "is_organic": bool(row[9]),
                 "grade": row[10] or "A",
                 "location": row[11] or "Mandya, Karnataka",
-                "image_url": row[12] or "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500",
+                "image_url": _resolve_crop_image(row[3] or row[2] or "", row[12]),
                 "rating_avg": 5.0,
                 "rating_count": 1,
                 "status": status,
@@ -1169,6 +1169,25 @@ def _resolve_crop_image(crop_name: str, provided_url: Optional[str]) -> str:
                 if thumb:
                     _DYNAMIC_CROP_IMAGE_CACHE[cache_key] = thumb
                     return thumb
+        except Exception:
+            pass
+        try:
+            import urllib.request, urllib.parse, json as _json
+            search_q = urllib.parse.quote(f"{clean_query} fresh produce")
+            commons_url = (
+                "https://commons.wikimedia.org/w/api.php?action=query&generator=search"
+                f"&gsrsearch={search_q}&gsrnamespace=6&gsrlimit=1&prop=imageinfo"
+                "&iiprop=url&iiurlwidth=500&format=json"
+            )
+            req = urllib.request.Request(commons_url, headers={"User-Agent": "AgriLink/1.0"})
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                cdata = _json.loads(resp.read().decode("utf-8"))
+                pages = cdata.get("query", {}).get("pages", {})
+                for p in pages.values():
+                    thumb = p.get("imageinfo", [{}])[0].get("thumburl")
+                    if thumb:
+                        _DYNAMIC_CROP_IMAGE_CACHE[cache_key] = thumb
+                        return thumb
         except Exception:
             pass
     return provided_url or CROP_IMAGE_MAP["tomato"]

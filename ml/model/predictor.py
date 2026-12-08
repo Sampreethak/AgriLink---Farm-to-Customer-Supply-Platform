@@ -204,6 +204,51 @@ class RecommendationPredictor:
 
         return {"status": "success", "customer_id": customer_id, "listing_id": listing_id, "interaction_type": i_type}
 
+    _CROP_IMAGE_MAP = {
+        "tomato": "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500",
+        "onion": "https://images.unsplash.com/photo-1618512496248-a07fe83aa8cf?w=500",
+        "potato": "https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=500",
+        "carrot": "https://images.unsplash.com/photo-1598170845058-12f6a67a9657?w=500",
+        "cabbage": "https://images.unsplash.com/photo-1594282486552-05b4d80fbb9f?w=500",
+        "ragi": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6c/Finger_millet_3_11-21-02.jpg/330px-Finger_millet_3_11-21-02.jpg",
+        "wheat": "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500",
+        "rice": "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=500",
+        "apple": "https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?w=500",
+        "banana": "https://images.unsplash.com/photo-1571771894821-ce9b6c11b08e?w=500",
+        "honey": "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?w=500",
+        "garlic": "https://images.unsplash.com/photo-1540148426945-6cf22a6b2383?w=500",
+        "ginger": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Fresh_Ginger_Root.jpg/500px-Fresh_Ginger_Root.jpg",
+        "mango": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/74/Mangos_-_single_and_halved.jpg/330px-Mangos_-_single_and_halved.jpg",
+        "papaya": "https://images.unsplash.com/photo-1526318897912-3283331804f1?w=500",
+        "pomegranate": "https://images.unsplash.com/photo-1553530666-ba11a7da3888?w=500",
+        "grapes": "https://images.unsplash.com/photo-1537640538966-79f369143f8f?w=500",
+        "chilli": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/15/Serranochilis.jpg/330px-Serranochilis.jpg",
+        "capsicum": "https://images.unsplash.com/photo-1563565375-f3fdfdbefa83?w=500",
+        "palak": "https://images.unsplash.com/photo-1576045057995-568f588f82fb?w=500",
+        "spinach": "https://images.unsplash.com/photo-1576045057995-568f588f82fb?w=500",
+        "coriander": "https://images.unsplash.com/photo-1608797178974-15b35a6018b3?w=500",
+        "mint": "https://images.unsplash.com/photo-1628556270448-4d4e4148e1b1?w=500",
+        "peas": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bc/Doperwt_rijserwt_peulen_Pisum_sativum.jpg/330px-Doperwt_rijserwt_peulen_Pisum_sativum.jpg",
+    }
+
+    @classmethod
+    def _resolve_crop_image(cls, crop_name: str, provided_url: str = None) -> str:
+        c_low = (crop_name or "").strip().lower()
+        broken_ids = (
+            "photo-1615485290382",
+            "photo-1588252303782",
+            "photo-1587735243615",
+        )
+        default_tomato = "photo-1592924357228-91a4daadcfea"
+        is_default_tomato = default_tomato in (provided_url or "") and "tomato" not in c_low
+        is_known_broken = any(b in (provided_url or "") for b in broken_ids)
+        if provided_url and not is_default_tomato and not is_known_broken:
+            return provided_url
+        for k, url in cls._CROP_IMAGE_MAP.items():
+            if k in c_low:
+                return url
+        return provided_url or cls._CROP_IMAGE_MAP["tomato"]
+
     def _format_listing_record(self, row, default_type="RECOMMENDED", default_badge="Recommended"):
         """Format a DataFrame row or dict into standard API response dict."""
         if isinstance(row, dict):
@@ -211,6 +256,7 @@ class RecommendationPredictor:
         else:
             d = row.to_dict()
 
+        crop_label = str(d.get("crop_name") or d.get("title") or "Produce")
         return {
             "id": d.get("listing_id") or d.get("id") or 101,
             "listing_id": str(d.get("listing_id") or d.get("id") or 101),
@@ -227,7 +273,7 @@ class RecommendationPredictor:
             "rating_avg": float(d.get("rating_avg") or 4.8),
             "rating_count": int(d.get("rating_count") or 45),
             "status": d.get("status") or "AVAILABLE",
-            "image_url": d.get("image_url") or "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500",
+            "image_url": self._resolve_crop_image(crop_label, d.get("image_url")),
             "score": round(float(d.get("score") or d.get("final_score") or d.get("match_score") or 0.85), 4),
             "recommendation_type": d.get("recommendation_type") or default_type,
             "reason": d.get("reason") or "Top pick for your farm produce needs.",
