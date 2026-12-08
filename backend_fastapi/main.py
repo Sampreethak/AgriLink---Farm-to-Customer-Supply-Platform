@@ -1051,16 +1051,51 @@ CROP_IMAGE_MAP = {
     "honey": "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?w=500",
     "garlic": "https://images.unsplash.com/photo-1540148426945-6cf22a6b2383?w=500",
     "ginger": "https://images.unsplash.com/photo-1615485290382-441e4d049cb5?w=500",
+    "mango": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/74/Mangos_-_single_and_halved.jpg/330px-Mangos_-_single_and_halved.jpg",
+    "papaya": "https://images.unsplash.com/photo-1526318897912-3283331804f1?w=500",
+    "pomegranate": "https://images.unsplash.com/photo-1553530666-ba11a7da3888?w=500",
+    "grapes": "https://images.unsplash.com/photo-1537640538966-79f369143f8f?w=500",
+    "chilli": "https://images.unsplash.com/photo-1588252303782-cb80119abd6d?w=500",
+    "capsicum": "https://images.unsplash.com/photo-1563565375-f3fdfdbefa83?w=500",
+    "palak": "https://images.unsplash.com/photo-1576045057995-568f588f82fb?w=500",
+    "spinach": "https://images.unsplash.com/photo-1576045057995-568f588f82fb?w=500",
+    "coriander": "https://images.unsplash.com/photo-1608797178974-15b35a6018b3?w=500",
+    "mint": "https://images.unsplash.com/photo-1628556270448-4d4e4148e1b1?w=500",
+    "peas": "https://images.unsplash.com/photo-1587735243615-c03f25aaff15?w=500",
 }
+
+_DYNAMIC_CROP_IMAGE_CACHE: Dict[str, str] = {}
 
 def _resolve_crop_image(crop_name: str, provided_url: Optional[str]) -> str:
     default_tomato = "photo-1592924357228-91a4daadcfea"
-    c_low = (crop_name or "").strip().lower()
+    c_raw = (crop_name or "").strip()
+    c_low = c_raw.lower()
     if provided_url and not (default_tomato in provided_url and "tomato" not in c_low):
         return provided_url
     for k, url in CROP_IMAGE_MAP.items():
         if k in c_low:
             return url
+    # Clean crop name (strip grade suffix like " (Grade A)") and check live cache / Wikipedia REST API
+    clean_query = c_raw.split("(")[0].strip()
+    if clean_query:
+        cache_key = clean_query.lower()
+        if cache_key in _DYNAMIC_CROP_IMAGE_CACHE:
+            return _DYNAMIC_CROP_IMAGE_CACHE[cache_key]
+        try:
+            import urllib.request, urllib.parse, json as _json
+            q = urllib.parse.quote(clean_query.title().replace(" ", "_"))
+            req = urllib.request.Request(
+                f"https://en.wikipedia.org/api/rest_v1/page/summary/{q}",
+                headers={"User-Agent": "AgriLink/1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                data = _json.loads(resp.read().decode("utf-8"))
+                thumb = data.get("thumbnail", {}).get("source")
+                if thumb:
+                    _DYNAMIC_CROP_IMAGE_CACHE[cache_key] = thumb
+                    return thumb
+        except Exception:
+            pass
     return provided_url or CROP_IMAGE_MAP["tomato"]
 
 def _normalize_listing(l: dict) -> dict:
