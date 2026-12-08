@@ -827,6 +827,25 @@ def rds_load_orders():
             })
             existing_ids.add(oid)
         print(f"[RDS] Loaded {len(rows)} persisted orders from PostgreSQL.")
+        # Replay persisted non-cancelled orders into ML Recommendation Engine
+        if predictor:
+            replayed = 0
+            for o in ACTIVE_ORDERS:
+                if str(o.get("status", "")).upper() == "CANCELLED":
+                    continue
+                try:
+                    predictor.log_interaction(
+                        o.get("buyer_id") or "guest",
+                        str(o.get("listing_id") or o.get("crop_name") or "Produce"),
+                        "PURCHASE",
+                        quantity=float(o.get("quantity") or 1.0),
+                        crop_name=str(o.get("crop_name") or ""),
+                        unit_price_override=float(o.get("unit_price") or 30.0),
+                    )
+                    replayed += 1
+                except Exception:
+                    pass
+            print(f"[ML] Replayed {replayed} historical orders into RecommendationPredictor.")
     except Exception as e:
         print(f"[RDS] Error loading orders: {e}")
 
@@ -1773,6 +1792,9 @@ def create_order(order: OrderCreate):
                 order.buyer_id,
                 str(order.listing_id or order_record["crop_name"]),
                 "PURCHASE",
+                quantity=float(order.quantity or 1.0),
+                crop_name=order_record["crop_name"],
+                unit_price_override=float(unit_price),
             )
         except Exception:
             pass

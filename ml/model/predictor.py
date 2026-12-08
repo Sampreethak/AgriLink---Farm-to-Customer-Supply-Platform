@@ -130,15 +130,49 @@ class RecommendationPredictor:
         except Exception as e:
             print(f"[Warning] Failed to load dataset tables for Recommendation Engine: {e}")
 
-    def log_interaction(self, customer_id: str, listing_id: str, interaction_type: str = "VIEW"):
-        """Record real-time customer activity and dynamic cart state."""
+    def log_interaction(
+        self,
+        customer_id: str,
+        listing_id: str,
+        interaction_type: str = "VIEW",
+        quantity: float = 2.0,
+        crop_name: str = None,
+        unit_price_override: float = None,
+    ):
+        """Record real-time customer activity and dynamic cart/order state."""
         c_str = str(customer_id)
         l_str = str(listing_id)
         i_type = interaction_type.upper()
         weight = {"VIEW": 1.0, "SEARCH": 1.0, "WISHLIST": 2.0, "ADD_TO_CART": 5.0, "CART": 5.0, "RATING": 4.0, "PURCHASE": 10.0}.get(i_type, 1.0)
 
+        # Resolve catalog row by listing_id, crop_name, title, or partial crop match
+        resolved_listing_id = l_str
+        resolved_crop = (crop_name or l_str).strip()
+        resolved_price = float(unit_price_override or 30.0)
+        matched_row = None
+
+        if self.catalog is not None and not self.catalog.empty:
+            listing_row = self.catalog[self.catalog["listing_id"].astype(str) == l_str]
+            if listing_row.empty and resolved_crop:
+                listing_row = self.catalog[self.catalog["crop_name"].astype(str).str.lower() == resolved_crop.lower()]
+            if listing_row.empty and "title" in self.catalog.columns and resolved_crop:
+                listing_row = self.catalog[self.catalog["title"].astype(str).str.lower() == resolved_crop.lower()]
+            if listing_row.empty and resolved_crop:
+                l_low = resolved_crop.lower()
+                for _, row in self.catalog.iterrows():
+                    cn = str(row.get("crop_name", "")).strip()
+                    if cn and (cn.lower() in l_low or l_low in cn.lower()):
+                        listing_row = self.catalog[self.catalog["listing_id"].astype(str) == str(row.get("listing_id"))]
+                        break
+            if not listing_row.empty:
+                matched_row = listing_row.iloc[0]
+                resolved_crop = str(matched_row.get("crop_name", resolved_crop))
+                resolved_listing_id = str(matched_row.get("listing_id", l_str))
+                if unit_price_override is None:
+                    resolved_price = float(matched_row.get("price_per_unit", 30.0) or 30.0)
+
         self.dynamic_interactions[c_str].append({
-            "listing_id": l_str,
+            "listing_id": resolved_listing_id,
             "type": i_type,
             "weight": weight
         })
@@ -147,7 +181,7 @@ class RecommendationPredictor:
         if self.interactions is not None:
             new_row = pd.DataFrame([{
                 "customer_id": c_str,
-                "listing_id": l_str,
+                "listing_id": resolved_listing_id,
                 "interaction_type": i_type,
                 "interaction_weight": weight,
                 "created_at": pd.Timestamp.now(tz="UTC")
@@ -155,54 +189,35 @@ class RecommendationPredictor:
             self.interactions = pd.concat([self.interactions, new_row], ignore_index=True)
 
         if i_type == "PURCHASE":
-            c_name = l_str
-            resolved_listing_id = l_str
-            unit_price = 30.0
-            if self.catalog is not None and not self.catalog.empty:
-                listing_row = self.catalog[self.catalog["listing_id"].astype(str) == l_str]
-                if listing_row.empty:
-                    listing_row = self.catalog[self.catalog["crop_name"].astype(str).str.lower() == l_str.lower()]
-                if listing_row.empty and "title" in self.catalog.columns:
-                    listing_row = self.catalog[self.catalog["title"].astype(str).str.lower() == l_str.lower()]
-                if listing_row.empty:
-                    # Partial match (e.g., "Fresh Red Tomatoes (Nashik Special)" -> "Tomato")
-                    l_low = l_str.lower()
-                    for _, row in self.catalog.iterrows():
-                        cn = str(row.get("crop_name", "")).strip()
-                        if cn and cn.lower() in l_low:
-                            listing_row = self.catalog[self.catalog["listing_id"].astype(str) == str(row.get("listing_id"))]
-                            break
-                if not listing_row.empty:
-                    first_row = listing_row.iloc[0]
-                    c_name = str(first_row.get("crop_name", "Produce"))
-                    resolved_listing_id = str(first_row.get("listing_id", l_str))
-                    unit_price = float(first_row.get("price_per_unit", 30.0) or 30.0)
-
-            self.dynamic_purchases[c_str][c_name]["count"] += 1
-            self.dynamic_purchases[c_str][c_name]["total_qty"] += 2.0
-            self.dynamic_purchases[c_str][c_name]["days_ago"] = 0
+            c_name = resolved_crop or l_str
+            entry = self.dynamic_purchases[c_str][c_name]
+            entry["count"] += 1
+            entry["total_qty"] += float(quantity or 1.0)
+            entry["days_ago"] = 0
+            entry["listing_id"] = resolved_listing_id
+            entry["price"] = resolved_price
 
             # Append to live purchase_data so Buy Again, FP-Growth, and CF reflect the order immediately
             if self.purchase_data is not None:
-                crop_id_val = str(first_row.get("crop_id", c_name.lower())) if (self.catalog is not None and not listing_row.empty) else c_name.lower()
+                crop_id_val = str(matched_row.get("crop_id", c_name.lower())) if matched_row is not None else c_name.lower()
                 new_purchase = pd.DataFrame([{
                     "order_item_id": f"live-{pd.Timestamp.now().value}",
                     "order_id": f"ord-{pd.Timestamp.now().value}",
                     "listing_id": resolved_listing_id,
-                    "quantity_item": 2.0,
-                    "unit_price": unit_price,
+                    "quantity_item": float(quantity or 1.0),
+                    "unit_price": resolved_price,
                     "customer_id": c_str,
                     "order_status": "DELIVERED",
                     "created_at": pd.Timestamp.now(tz="UTC"),
-                    "price_per_unit": unit_price,
+                    "price_per_unit": resolved_price,
                     "crop_id": crop_id_val,
                     "crop_name": c_name,
-                    "quantity": 2.0,
+                    "quantity": float(quantity or 1.0),
                     "status": "AVAILABLE",
                 }])
                 self.purchase_data = pd.concat([self.purchase_data, new_purchase], ignore_index=True)
 
-        return {"status": "success", "customer_id": customer_id, "listing_id": listing_id, "interaction_type": i_type}
+        return {"status": "success", "customer_id": customer_id, "listing_id": resolved_listing_id, "interaction_type": i_type}
 
     _CROP_IMAGE_MAP = {
         "tomato": "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500",
@@ -283,31 +298,90 @@ class RecommendationPredictor:
     def get_buy_again(self, customer_id: str, top_k: int = 4):
         """Model 1: Buy Again (Recency + Frequency + Quantity)"""
         c_str = str(customer_id)
-        if self.purchase_data is not None and not self.purchase_data.empty:
+        results = []
+        seen_crops = set()
+
+        # 1. Prioritize live/PostgreSQL-persisted dynamic_purchases ranked by order count & quantity
+        dyn = self.dynamic_purchases.get(c_str, {})
+        if dyn and self.catalog is not None and not self.catalog.empty:
+            sorted_dyn = sorted(
+                dyn.items(),
+                key=lambda kv: (-int(kv[1].get("count", 0)), -float(kv[1].get("total_qty", 0.0))),
+            )
+            for c_name, info in sorted_dyn:
+                if len(results) >= top_k:
+                    break
+                lid = str(info.get("listing_id") or "")
+                cat_match = self.catalog[self.catalog["listing_id"].astype(str) == lid] if lid else pd.DataFrame()
+                if cat_match.empty:
+                    cat_match = self.catalog[self.catalog["crop_name"].astype(str).str.lower() == c_name.lower()]
+                if cat_match.empty:
+                    cat_match = self.catalog[self.catalog["crop_name"].astype(str).str.lower().apply(lambda x: x in c_name.lower() or c_name.lower() in x)]
+                if not cat_match.empty:
+                    row_d = cat_match.iloc[0].to_dict()
+                    row_d["score"] = min(0.99, 0.70 + 0.05 * int(info.get("count", 1)))
+                    row_d["reason"] = f"Ordered {info['count']} time(s) ({info['total_qty']:.1f} kg total) — ranked by recency & frequency"
+                    rec = self._format_listing_record(row_d, default_type="BUY_AGAIN", default_badge=f"Ordered {info['count']}x")
+                else:
+                    rec = self._format_listing_record(
+                        {
+                            "listing_id": lid or c_name,
+                            "crop_name": c_name,
+                            "title": f"Fresh {c_name}",
+                            "price_per_unit": info.get("price", 30.0),
+                            "score": min(0.99, 0.70 + 0.05 * int(info.get("count", 1))),
+                            "reason": f"Ordered {info['count']} time(s) ({info['total_qty']:.1f} kg total)",
+                        },
+                        default_type="BUY_AGAIN",
+                        default_badge=f"Ordered {info['count']}x",
+                    )
+                crop_key = str(rec.get("crop_name", "")).strip().lower()
+                if crop_key and crop_key not in seen_crops:
+                    seen_crops.add(crop_key)
+                    results.append(rec)
+
+        # 2. Merge with generate_buy_again on full purchase_data
+        if len(results) < top_k and self.purchase_data is not None and not self.purchase_data.empty:
             try:
-                recs = generate_buy_again(self.purchase_data, customer_id=c_str, top_n=top_k)
+                recs = generate_buy_again(self.purchase_data, customer_id=c_str, top_n=top_k * 2)
                 if not recs.empty:
-                    # Join catalog details
                     joined = recs.merge(self.catalog, on="listing_id", how="left", suffixes=("", "_cat"))
-                    res = []
                     for _, r in joined.iterrows():
-                        res.append(self._format_listing_record(r, default_type="BUY_AGAIN", default_badge="Ordered Previously"))
-                    return res
+                        if len(results) >= top_k:
+                            break
+                        rec = self._format_listing_record(r, default_type="BUY_AGAIN", default_badge="Ordered Previously")
+                        crop_key = str(rec.get("crop_name", "")).strip().lower()
+                        if crop_key and crop_key not in seen_crops:
+                            seen_crops.add(crop_key)
+                            results.append(rec)
             except Exception as e:
                 print(f"Error in generate_buy_again: {e}")
 
-        # Fallback catalog picks
-        if self.catalog is not None and not self.catalog.empty:
-            sample = self.catalog.head(top_k)
-            return [self._format_listing_record(r, default_type="BUY_AGAIN_POPULAR", default_badge="Daily Staple") for _, r in sample.iterrows()]
-        return []
+        # 3. Pad remaining slots with catalog staples (skipping already included crops)
+        if len(results) < top_k and self.catalog is not None and not self.catalog.empty:
+            for _, r in self.catalog.iterrows():
+                if len(results) >= top_k:
+                    break
+                rec = self._format_listing_record(r, default_type="BUY_AGAIN_POPULAR", default_badge="Daily Staple")
+                crop_key = str(rec.get("crop_name", "")).strip().lower()
+                if crop_key not in seen_crops:
+                    seen_crops.add(crop_key)
+                    results.append(rec)
+        return results[:top_k]
 
     def get_you_may_also_want(self, customer_id: str = None, cart_crops: list = None, top_k: int = 4):
         """Model 2: You May Also Want (FP-Growth Market Basket Association Rules)"""
         active_basket = [c.strip() for c in cart_crops if c.strip()] if cart_crops else []
+        c_str = str(customer_id) if customer_id else ""
+
+        if not active_basket and c_str and c_str in self.dynamic_purchases:
+            sorted_dyn = sorted(
+                self.dynamic_purchases[c_str].items(),
+                key=lambda kv: (-int(kv[1].get("count", 0)), -float(kv[1].get("total_qty", 0.0))),
+            )
+            active_basket = [k for k, _ in sorted_dyn[:3]]
 
         if not active_basket and customer_id and self.purchase_data is not None:
-            c_str = str(customer_id)
             c_orders = self.purchase_data[self.purchase_data["customer_id"].astype(str) == c_str]
             if not c_orders.empty:
                 active_basket = list(c_orders["crop_name"].dropna().unique())[:3]
@@ -333,10 +407,12 @@ class RecommendationPredictor:
             except Exception as e:
                 print(f"Error in recommend_for_basket: {e}")
 
-        # Fallback
+        # Fallback: recommend catalog items NOT already in active_basket
         if self.catalog is not None and not self.catalog.empty:
-            sample = self.catalog.iloc[1:1 + top_k]
-            return [self._format_listing_record(r, default_type="ASSOCIATION_POPULAR", default_badge="Cooking Essential") for _, r in sample.iterrows()]
+            basket_low = {b.lower() for b in active_basket}
+            filtered = self.catalog[~self.catalog["crop_name"].astype(str).str.lower().isin(basket_low)]
+            sample = (filtered if not filtered.empty else self.catalog).head(top_k)
+            return [self._format_listing_record(r, default_type="ASSOCIATION_POPULAR", default_badge="Pairs With Your Orders") for _, r in sample.iterrows()]
         return []
 
     def get_picked_for_you(self, customer_id: str, top_k: int = 4):
@@ -355,8 +431,14 @@ class RecommendationPredictor:
                 print(f"Error in recommend_for_customer: {e}")
 
         if self.catalog is not None and not self.catalog.empty:
-            sample = self.catalog.sort_values("rating_avg", ascending=False).head(top_k)
-            return [self._format_listing_record(r, default_type="TOP_RATED", default_badge="Top Rated in North BLR") for _, r in sample.iterrows()]
+            bought_low = {k.lower() for k in self.dynamic_purchases.get(c_str, {}).keys()}
+            cat = self.catalog.sort_values("rating_avg", ascending=False)
+            if bought_low:
+                unbought = cat[~cat["crop_name"].astype(str).str.lower().isin(bought_low)]
+                if not unbought.empty:
+                    cat = unbought
+            sample = cat.head(top_k)
+            return [self._format_listing_record(r, default_type="TOP_RATED", default_badge="New Pick For You" if bought_low else "Top Rated in North BLR") for _, r in sample.iterrows()]
         return []
 
     def get_customer_home_dashboard(self, customer_id: str, cart_crops: list = None):
