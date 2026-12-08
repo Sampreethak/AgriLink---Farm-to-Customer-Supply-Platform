@@ -79,6 +79,12 @@ class _CartTabState extends State<CartTab> {
             const SizedBox(height: 6),
             Text("Total Paid: ₹${newOrder.totalAmount.toStringAsFixed(2)} via ${_paymentMethod == 'RAZORPAY' ? 'Razorpay UPI' : 'COD'}"),
             const SizedBox(height: 6),
+            Text(
+              "68% Farmer: ₹${(newOrder.totalAmount * 0.68).toStringAsFixed(2)} • 14% Delivery: ₹${(newOrder.totalAmount * 0.14).toStringAsFixed(2)} • 10% Aggregator: ₹${(newOrder.totalAmount * 0.10).toStringAsFixed(2)} • 8% Platform: ₹${(newOrder.totalAmount * 0.08).toStringAsFixed(2)}",
+              style: const TextStyle(fontSize: 11.5, color: Color(0xFF2E7D32), fontWeight: FontWeight.w600),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
             Text("Delivering to: ${newOrder.address}", style: const TextStyle(fontSize: 12, color: Colors.grey), textAlign: TextAlign.center),
           ],
         ),
@@ -393,6 +399,29 @@ class _CartTabState extends State<CartTab> {
                               ),
                             ],
                           ),
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE8F5E9),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFF81C784)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  "Transparent 4-Way Fair Split",
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF1B5E20)),
+                                ),
+                                const SizedBox(height: 6),
+                                _splitRow("Farmer (68%)", grandTotal * 0.68),
+                                _splitRow("Delivery Partner (14%)", grandTotal * 0.14),
+                                _splitRow("Aggregator / SHG Hub (10%)", grandTotal * 0.10),
+                                _splitRow("AgriLink Platform (8%)", grandTotal * 0.08),
+                              ],
+                            ),
+                          ),
                           const SizedBox(height: 18),
                           SizedBox(
                             width: double.infinity,
@@ -419,6 +448,19 @@ class _CartTabState extends State<CartTab> {
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _splitRow(String label, double amount) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF2E7D32))),
+          Text("₹${amount.toStringAsFixed(2)}", style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF1B5E20))),
+        ],
+      ),
     );
   }
 }
