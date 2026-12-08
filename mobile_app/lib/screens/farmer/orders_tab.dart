@@ -76,6 +76,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
             'amount': farmerShare.toStringAsFixed(0),
             'customer_name': '${m['customer_name'] ?? 'Customer'} (${m['delivery_address'] ?? 'Bengaluru'})',
             'driver_name': (m['driver_name'] ?? '').toString(),
+            'pickup_otp': (m['pickup_otp'] ?? '').toString(),
             'item_count': 1,
             'created_at': (m['created_at'] ?? 'Just now').toString(),
             'payout_label': '68% Direct Farmer Payout: ₹${farmerShare.toStringAsFixed(0)} (${m['crop_name'] ?? 'Produce'})',
@@ -227,6 +228,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           final amount = order['amount']?.toString() ?? '0';
           final customerName = order['customer_name']?.toString() ?? 'Customer';
           final driverName = (order['driver_name'] ?? '').toString().trim();
+          final pickupOtp = (order['pickup_otp'] ?? '').toString().trim();
           final itemCount = order['item_count']?.toString() ?? '1';
           final payoutLabel = order['payout_label'] ?? '68% Direct Farmer Payout: ₹$amount';
           final deliveryInfo = driverName.isNotEmpty
@@ -273,6 +275,17 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
+                        if (pickupOtp.isNotEmpty && status.toLowerCase() != 'delivered') ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            "Pickup OTP (for Delivery Partner): $pickupOtp",
+                            style: TextStyle(
+                              color: Colors.deepOrange.shade700,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 4),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

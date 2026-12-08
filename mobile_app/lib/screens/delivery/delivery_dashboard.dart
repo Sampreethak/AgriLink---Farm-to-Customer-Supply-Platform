@@ -183,6 +183,81 @@ class _JobBoardTabState extends State<JobBoardTab> {
     if (mounted) setState(() {});
   }
 
+  Future<bool> _promptAndVerifyOtp(String orderId, String otpType, {String? driverName}) async {
+    final otpCtrl = TextEditingController();
+    final isPickup = otpType == 'PICKUP';
+    final enteredOtp = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isPickup ? 'Verify Farmer Pickup OTP' : 'Verify Customer Delivery OTP'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isPickup
+                  ? 'Ask the Farmer for the 4-digit Pickup OTP for Order #$orderId to start transit.'
+                  : 'Ask the Customer for the 4-digit Delivery OTP for Order #$orderId to complete delivery.',
+              style: const TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: otpCtrl,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: const InputDecoration(
+                labelText: '4-Digit OTP',
+                prefixIcon: Icon(Icons.lock_outline),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryGreen, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, otpCtrl.text.trim()),
+            child: const Text('Verify & Proceed'),
+          ),
+        ],
+      ),
+    );
+
+    if (enteredOtp == null || enteredOtp.isEmpty || !mounted) return false;
+
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+      final res = await dio.post(
+        '${AppConfig.baseUrl}/orders/$orderId/verify-otp',
+        data: {
+          'otp_type': otpType,
+          'otp': enteredOtp,
+          if (driverName != null && driverName.isNotEmpty) 'driver_name': driverName,
+        },
+      );
+      if (res.statusCode == 200) {
+        final newStatus = isPickup ? 'IN_TRANSIT' : 'DELIVERED';
+        for (final j in _backendJobs) {
+          if (j.orderId == orderId) {
+            j.status = newStatus;
+          }
+        }
+        _platformState.updateOrderStatus(orderId, newStatus, driverName: driverName);
+        if (mounted) setState(() {});
+        return true;
+      }
+    } on DioException catch (e) {
+      final detail = (e.response?.data is Map) ? (e.response?.data['detail'] ?? 'Invalid OTP') : 'OTP verification failed';
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: Colors.red, content: Text(detail.toString())),
+        );
+      }
+      return false;
+    } catch (_) {}
+    return false;
+  }
+
   Future<void> _updateOrderStatusEverywhere(String orderId, String newStatus, {String? driverName}) async {
     for (final j in _backendJobs) {
       if (j.orderId == orderId) {
@@ -382,18 +457,20 @@ class _JobBoardTabState extends State<JobBoardTab> {
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
-                          onPressed: () {
-                            _updateOrderStatusEverywhere(
+                          onPressed: () async {
+                            final ok = await _promptAndVerifyOtp(
                               job.orderId,
-                              'IN_TRANSIT',
+                              'PICKUP',
                               driverName: _platformState.currentUser.fullName,
                             );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                backgroundColor: AppColors.primaryGreen,
-                                content: Text("Trip accepted! Order #${job.orderId} is now IN TRANSIT."),
-                              ),
-                            );
+                            if (ok && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  backgroundColor: AppColors.primaryGreen,
+                                  content: Text("Pickup OTP verified! Order #${job.orderId} is now IN TRANSIT."),
+                                ),
+                              );
+                            }
                           },
                         ),
                       )
@@ -408,14 +485,16 @@ class _JobBoardTabState extends State<JobBoardTab> {
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
-                          onPressed: () {
-                            _updateOrderStatusEverywhere(job.orderId, 'DELIVERED');
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                backgroundColor: Colors.green,
-                                content: Text("Order #${job.orderId} DELIVERED! Payment of $payout credited."),
-                              ),
-                            );
+                          onPressed: () async {
+                            final ok = await _promptAndVerifyOtp(job.orderId, 'DELIVERY');
+                            if (ok && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  backgroundColor: Colors.green,
+                                  content: Text("Delivery OTP verified! Order #${job.orderId} DELIVERED ($payout credited)."),
+                                ),
+                              );
+                            }
                           },
                         ),
                       ),

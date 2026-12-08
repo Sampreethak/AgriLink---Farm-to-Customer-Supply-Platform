@@ -30,6 +30,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _isLoading = false;
   bool _isGoogleLoading = false;
   String _selectedRole = 'customer'; // Default role
+  late String _selectedLanguage;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedLanguage = Provider.of<LanguageProvider>(context, listen: false).currentLanguage;
+  }
 
   @override
   void dispose() {
@@ -44,6 +51,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<void> _handleGoogleSignIn() async {
     final storage = StorageService();
     await storage.saveTargetGoogleRole(_selectedRole.toLowerCase());
+    final langProvider = Provider.of<LanguageProvider>(context, listen: false);
+    await langProvider.setLanguage(_selectedLanguage);
+    await langProvider.setPersonaLanguage(
+      AuthService.normalizeRole(_selectedRole).toUpperCase(),
+      _selectedLanguage,
+    );
 
     setState(() => _isGoogleLoading = true);
     try {
@@ -92,6 +105,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
       );
 
       if (success && mounted) {
+        final langProvider = Provider.of<LanguageProvider>(context, listen: false);
+        await langProvider.setLanguage(_selectedLanguage);
+        await langProvider.setPersonaLanguage(
+          AuthService.normalizeRole(_selectedRole).toUpperCase(),
+          _selectedLanguage,
+        );
         // Auto-login after registration
         try {
           final user = await authService.login(
@@ -262,6 +281,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       setState(() {
                         _selectedRole = val;
                       });
+                    }
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                // Preferred Language Dropdown (saved for chat & dashboard)
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedLanguage,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.translate),
+                    labelText: "Preferred Language",
+                  ),
+                  items: LanguageProvider.languages.entries
+                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setState(() => _selectedLanguage = val);
                     }
                   },
                 ),

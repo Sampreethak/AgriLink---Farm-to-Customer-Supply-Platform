@@ -36,6 +36,7 @@ class CustomerOrderModel {
   final String status;
   final String paymentMethod;
   final String address;
+  final String? deliveryOtp;
 
   CustomerOrderModel({
     required this.orderId,
@@ -45,6 +46,7 @@ class CustomerOrderModel {
     this.status = 'PAID',
     this.paymentMethod = 'RAZORPAY',
     required this.address,
+    this.deliveryOtp,
   });
 }
 

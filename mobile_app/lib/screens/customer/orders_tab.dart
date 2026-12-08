@@ -55,6 +55,7 @@ class _OrdersTabState extends State<OrdersTab> {
             status: (o['status'] ?? 'CONFIRMED').toString().replaceAll('_', ' '),
             paymentMethod: (o['payment_method'] ?? 'RAZORPAY').toString(),
             address: (o['delivery_address'] ?? 'Bengaluru').toString(),
+            deliveryOtp: o['delivery_otp']?.toString(),
           );
         }).toList();
         if (mounted) {

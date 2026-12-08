@@ -731,20 +731,25 @@ def rds_save_order(order: dict) -> bool:
                 customer_name VARCHAR(120),
                 farmer_name VARCHAR(120),
                 driver_name VARCHAR(120),
+                pickup_otp VARCHAR(10),
+                delivery_otp VARCHAR(10),
                 created_at TIMESTAMPTZ DEFAULT NOW()
             );
         """)
         cur.execute("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_name VARCHAR(120);")
         cur.execute("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS farmer_name VARCHAR(120);")
         cur.execute("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS driver_name VARCHAR(120);")
+        cur.execute("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS pickup_otp VARCHAR(10);")
+        cur.execute("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(10);")
         raw_lid = order.get("listing_id")
         int_lid = int(raw_lid) if str(raw_lid).isdigit() else 0
         cur.execute("""
             INSERT INTO public.orders (
                 order_id, buyer_id, listing_id, crop_name, quantity,
                 unit_price, total_amount, payment_method, razorpay_payment_id,
-                delivery_address, status, customer_name, farmer_name, driver_name
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                delivery_address, status, customer_name, farmer_name, driver_name,
+                pickup_otp, delivery_otp
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (order_id) DO NOTHING;
         """, (
             order.get("order_id"),
@@ -761,6 +766,8 @@ def rds_save_order(order: dict) -> bool:
             order.get("customer_name"),
             order.get("farmer_name"),
             order.get("driver_name"),
+            order.get("pickup_otp"),
+            order.get("delivery_otp"),
         ))
         conn.commit()
         cur.close()
@@ -785,7 +792,7 @@ def rds_load_orders():
         cur.execute("""
             SELECT order_id, buyer_id, listing_id, crop_name, quantity, unit_price,
                    total_amount, payment_method, delivery_address, status,
-                   customer_name, farmer_name, driver_name, created_at
+                   customer_name, farmer_name, driver_name, pickup_otp, delivery_otp, created_at
             FROM public.orders
             ORDER BY created_at DESC
             LIMIT 100;
@@ -814,7 +821,9 @@ def rds_load_orders():
                 "customer_name": r[10] or "Customer",
                 "farmer_name": r[11] or "Cluster Farm",
                 "driver_name": r[12] or "",
-                "created_at": r[13].strftime("%Y-%m-%d %H:%M") if r[13] else "Recent",
+                "pickup_otp": r[13] or "",
+                "delivery_otp": r[14] or "",
+                "created_at": r[15].strftime("%Y-%m-%d %H:%M") if r[15] else "Recent",
             })
             existing_ids.add(oid)
         print(f"[RDS] Loaded {len(rows)} persisted orders from PostgreSQL.")
@@ -1300,6 +1309,150 @@ class InteractionCreate(BaseModel):
     listing_id: str
     interaction_type: str = "VIEW"
 
+class FulfillQuantityRequest(BaseModel):
+    crop_name: Optional[str] = None
+    required_quantity: float = 20.0
+    max_price_per_kg: Optional[float] = None
+
+
+def _build_split_option(candidates: list, req_qty: float, option_type: str, label: str) -> Optional[dict]:
+    remaining = float(req_qty)
+    allocations = []
+    total_cost = 0.0
+    for l in candidates:
+        if remaining <= 0:
+            break
+        avail = float(l.get("available_quantity", 0) or 0)
+        if avail <= 0:
+            continue
+        take = min(avail, remaining)
+        price = float(l.get("price_per_unit", 0) or 0)
+        sub = round(take * price, 2)
+        allocations.append({
+            "listing_id": l.get("id"),
+            "farmer_name": l.get("farmer_name", "Direct Farmer"),
+            "title": l.get("title") or l.get("crop_name"),
+            "crop_name": l.get("crop_name"),
+            "take_quantity": round(take, 2),
+            "available_quantity": round(avail, 2),
+            "price_per_unit": round(price, 2),
+            "unit": l.get("unit", "kg"),
+            "subtotal": sub,
+            "rating_avg": float(l.get("rating_avg", 4.8) or 4.8),
+            "image_url": _resolve_crop_image(l.get("crop_name", ""), l.get("image_url")),
+        })
+        total_cost += sub
+        remaining -= take
+
+    if not allocations:
+        return None
+    fulfilled_qty = round(float(req_qty) - remaining, 2)
+    return {
+        "option_type": option_type,
+        "label": label,
+        "fulfilled_fully": remaining <= 0.01,
+        "total_quantity": fulfilled_qty,
+        "total_cost": round(total_cost, 2),
+        "avg_price_per_kg": round(total_cost / fulfilled_qty, 2) if fulfilled_qty > 0 else 0.0,
+        "farmer_count": len(allocations),
+        "farmers": allocations,
+    }
+
+
+@app.post("/api/v1/recommendations/fulfill-quantity")
+def fulfill_crop_quantity(req: FulfillQuantityRequest):
+    """Suggests single-farmer and cost-optimal multi-farmer split options to fulfill a customer's required quantity."""
+    req_qty = max(1.0, float(req.required_quantity or 20.0))
+    crop_q = (req.crop_name or "").strip().lower()
+
+    active = [
+        _normalize_listing(l)
+        for l in MOCK_LISTINGS
+        if float(l.get("available_quantity", 0) or 0) > 0
+        and l.get("status", "ACTIVE") != "OUT_OF_STOCK"
+    ]
+    if req.max_price_per_kg is not None:
+        active = [l for l in active if float(l.get("price_per_unit", 0) or 0) <= float(req.max_price_per_kg)]
+
+    if crop_q:
+        active = [
+            l for l in active
+            if crop_q in str(l.get("crop_name", "")).lower() or crop_q in str(l.get("title", "")).lower()
+        ]
+
+    # Group by crop_name
+    by_crop: Dict[str, list] = {}
+    for l in active:
+        cname = str(l.get("crop_name") or l.get("title") or "Produce").strip()
+        by_crop.setdefault(cname, []).append(l)
+
+    recommendations = []
+    for cname, listings in list(by_crop.items())[:5]:
+        options = []
+        # 1. Single-farmer option (cheapest farmer who has >= req_qty)
+        single_candidates = sorted(
+            [l for l in listings if float(l.get("available_quantity", 0) or 0) >= req_qty],
+            key=lambda x: float(x.get("price_per_unit", 0) or 0),
+        )
+        if single_candidates:
+            opt_single = _build_split_option(
+                [single_candidates[0]],
+                req_qty,
+                "SINGLE_FARMER",
+                f"Single Farmer ({single_candidates[0].get('farmer_name')})",
+            )
+            if opt_single:
+                options.append(opt_single)
+
+        # 2. Cost-optimal multi-farmer split (lowest price_per_unit first)
+        cheapest_sorted = sorted(listings, key=lambda x: float(x.get("price_per_unit", 0) or 0))
+        opt_cheapest = _build_split_option(
+            cheapest_sorted,
+            req_qty,
+            "MULTI_FARMER_BEST_PRICE",
+            "Best-Price Multi-Farmer Split",
+        )
+        if opt_cheapest:
+            is_duplicate = any(
+                o["farmers"] == opt_cheapest["farmers"] for o in options
+            )
+            if not is_duplicate:
+                options.append(opt_cheapest)
+
+        # 3. Top-rated multi-farmer split (highest rating, then lowest price)
+        if len(listings) > 1:
+            rated_sorted = sorted(
+                listings,
+                key=lambda x: (-float(x.get("rating_avg", 0) or 0), float(x.get("price_per_unit", 0) or 0)),
+            )
+            opt_rated = _build_split_option(
+                rated_sorted,
+                req_qty,
+                "MULTI_FARMER_TOP_RATED",
+                "Top-Rated Farmer Split",
+            )
+            if opt_rated and not any(o["farmers"] == opt_rated["farmers"] for o in options):
+                options.append(opt_rated)
+
+        if options:
+            options.sort(key=lambda o: (not o["fulfilled_fully"], o["total_cost"]))
+            best_cost = options[0]["total_cost"]
+            for o in options:
+                o["is_best_price"] = (o["total_cost"] == best_cost)
+            recommendations.append({
+                "crop_name": cname,
+                "required_quantity": req_qty,
+                "options": options,
+            })
+
+    return {
+        "status": "success",
+        "required_quantity": req_qty,
+        "crop_filter": req.crop_name,
+        "recommendations": recommendations,
+    }
+
+
 @app.post("/api/v1/recommendations/interact")
 def record_interaction(data: InteractionCreate):
     if predictor:
@@ -1502,7 +1655,7 @@ def get_discover_dashboard(buyer_id: str):
 
 @app.post("/api/v1/orders")
 def create_order(order: OrderCreate):
-    import time
+    import time, random
     listing = next((l for l in MOCK_LISTINGS if str(l.get("id")) == str(order.listing_id) or str(l.get("rds_id")) == str(order.listing_id)), None)
     if not listing and order.crop_name:
         c_low = order.crop_name.strip().lower()
@@ -1515,6 +1668,8 @@ def create_order(order: OrderCreate):
     unit_price = order.unit_price if order.unit_price is not None else (listing["price_per_unit"] if listing else 30.0)
     total = round(unit_price * order.quantity, 2)
     order_id = f"ORD-SB-{int(time.time())}"
+    pickup_otp = f"{random.randint(1000, 9999)}"
+    delivery_otp = f"{random.randint(1000, 9999)}"
 
     # Reduce available stock quantity on the farmer's listing (in-memory + AWS RDS)
     if listing is not None:
@@ -1540,6 +1695,8 @@ def create_order(order: OrderCreate):
         "payment_method": order.payment_method,
         "razorpay_payment_id": f"pay_{int(time.time() * 1000)}",
         "delivery_address": order.delivery_address,
+        "pickup_otp": pickup_otp,
+        "delivery_otp": delivery_otp,
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S")
     }
     
@@ -1684,6 +1841,61 @@ def get_order_by_id(order_id: str):
             "created_at": "2026-09-25 09:00:00"
         }
     return order
+
+class OrderOtpVerifyPayload(BaseModel):
+    otp_type: str  # "PICKUP" | "DELIVERY"
+    otp: str
+    driver_name: Optional[str] = None
+
+
+@app.post("/api/v1/orders/{order_id}/verify-otp")
+def verify_order_otp(order_id: str, payload: OrderOtpVerifyPayload):
+    """Verifies Pickup OTP (Farmer -> Delivery) or Delivery OTP (Customer -> Delivery)."""
+    order = next((o for o in ACTIVE_ORDERS if o["order_id"] == order_id), None)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    kind = payload.otp_type.strip().upper()
+    entered = payload.otp.strip()
+    if kind == "PICKUP":
+        expected = str(order.get("pickup_otp") or "").strip()
+        if expected and entered != expected:
+            raise HTTPException(status_code=400, detail="Invalid Pickup OTP. Ask the Farmer for the 4-digit Pickup OTP.")
+        new_status = "IN_TRANSIT"
+    elif kind == "DELIVERY":
+        expected = str(order.get("delivery_otp") or "").strip()
+        if expected and entered != expected:
+            raise HTTPException(status_code=400, detail="Invalid Delivery OTP. Ask the Customer for the 4-digit Delivery OTP.")
+        new_status = "DELIVERED"
+    else:
+        raise HTTPException(status_code=400, detail="otp_type must be PICKUP or DELIVERY")
+
+    order["status"] = new_status
+    if payload.driver_name:
+        order["driver_name"] = payload.driver_name
+
+    conn = get_rds_connection()
+    if conn:
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE public.orders SET status = %s, driver_name = COALESCE(%s, driver_name) WHERE order_id = %s",
+                (new_status, payload.driver_name, order_id),
+            )
+            conn.commit()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            print(f"[RDS] Error updating order status via OTP: {e}")
+
+    return {
+        "status": "verified",
+        "otp_type": kind,
+        "order_id": order_id,
+        "new_status": new_status,
+        "driver_name": order.get("driver_name"),
+    }
+
 
 @app.patch("/api/v1/orders/{order_id}/status")
 def update_order_status(order_id: str, payload: StatusUpdatePayload):
@@ -2562,6 +2774,7 @@ def rds_save_message(msg: dict) -> bool:
 def get_persona_messages(
     channel: Optional[str] = None,
     viewer_language: str = "en",
+    order_id: Optional[str] = None,
 ):
     """Returns persona-to-persona messages, automatically translated into viewer_language."""
     target_lang = (viewer_language or "en").strip().lower()
@@ -2569,6 +2782,9 @@ def get_persona_messages(
     if channel and channel != "all":
         ch = channel.strip().lower()
         items = [m for m in items if m["channel"].lower() == ch]
+    if order_id and order_id.lower() != "all":
+        oid = order_id.strip()
+        items = [m for m in items if str(m.get("order_id") or "") == oid]
 
     svc = _get_translation_service()
     enriched = []

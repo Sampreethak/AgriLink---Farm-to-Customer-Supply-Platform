@@ -1,7 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/colors.dart';
+import '../../core/config.dart';
 import '../../core/localization.dart';
 import '../../services/product_service.dart';
 import '../../services/customer_state.dart';
@@ -35,6 +37,9 @@ class _HomeTabState extends State<HomeTab> {
   double _minRating = 0.0;
   bool _inStockOnly = false;
   bool _organicOnly = false;
+  double? _desiredQuantity;
+  List<Map<String, dynamic>> _quantityFulfillmentRecs = [];
+  bool _isLoadingFulfillment = false;
   final TextEditingController _searchController = TextEditingController();
   final ProductService _productService = ProductService();
   final RecommendationService _recService = RecommendationService();
@@ -622,7 +627,8 @@ class _HomeTabState extends State<HomeTab> {
       _maxPrice != null ||
       _minRating > 0.0 ||
       _inStockOnly ||
-      _organicOnly;
+      _organicOnly ||
+      (_desiredQuantity != null && _desiredQuantity! > 0);
 
   int get _activeFilterCount {
     int count = 0;
@@ -632,6 +638,7 @@ class _HomeTabState extends State<HomeTab> {
     if (_minRating > 0.0) count++;
     if (_inStockOnly) count++;
     if (_organicOnly) count++;
+    if (_desiredQuantity != null && _desiredQuantity! > 0) count++;
     return count;
   }
 
@@ -649,7 +656,38 @@ class _HomeTabState extends State<HomeTab> {
       _minRating = 0.0;
       _inStockOnly = false;
       _organicOnly = false;
+      _desiredQuantity = null;
+      _quantityFulfillmentRecs = [];
     });
+  }
+
+  Future<void> _loadQuantityFulfillment() async {
+    final qty = _desiredQuantity;
+    if (qty == null || qty <= 0) {
+      setState(() => _quantityFulfillmentRecs = []);
+      return;
+    }
+    setState(() => _isLoadingFulfillment = true);
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 6)));
+      final res = await dio.post(
+        '${AppConfig.baseUrl}/recommendations/fulfill-quantity',
+        data: {
+          if (searchQuery.trim().isNotEmpty) 'crop_name': searchQuery.trim(),
+          'required_quantity': qty,
+          if (_maxPrice != null) 'max_price_per_kg': _maxPrice,
+        },
+      );
+      if (res.statusCode == 200 && res.data is Map && mounted) {
+        final rawList = res.data['recommendations'] as List<dynamic>? ?? [];
+        setState(() {
+          _quantityFulfillmentRecs = rawList.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          _isLoadingFulfillment = false;
+        });
+        return;
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _isLoadingFulfillment = false);
   }
 
   void _showFilterSheet() {
@@ -659,6 +697,10 @@ class _HomeTabState extends State<HomeTab> {
     double tempMinRating = _minRating;
     bool tempInStockOnly = _inStockOnly;
     bool tempOrganicOnly = _organicOnly;
+    double? tempDesiredQty = _desiredQuantity;
+    final qtyController = TextEditingController(
+      text: tempDesiredQty != null ? tempDesiredQty.toStringAsFixed(0) : '',
+    );
 
     showModalBottomSheet(
       context: context,
@@ -709,6 +751,8 @@ class _HomeTabState extends State<HomeTab> {
                               tempMinRating = 0.0;
                               tempInStockOnly = false;
                               tempOrganicOnly = false;
+                              tempDesiredQty = null;
+                              qtyController.clear();
                             });
                           },
                           child: const Text("Reset", style: TextStyle(color: AppColors.accentOrange)),
@@ -808,6 +852,41 @@ class _HomeTabState extends State<HomeTab> {
                       }).toList(),
                     ),
                     const SizedBox(height: 12),
+                    const Text("Required Quantity (kg)", style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [null, 5.0, 10.0, 20.0, 50.0].map((qOpt) {
+                        final selected = tempDesiredQty == qOpt;
+                        return ChoiceChip(
+                          label: Text(qOpt == null ? 'Any' : '${qOpt.toInt()} kg'),
+                          selected: selected,
+                          selectedColor: AppColors.mintLight,
+                          onSelected: (_) {
+                            setModalState(() {
+                              tempDesiredQty = qOpt;
+                              qtyController.text = qOpt != null ? qOpt.toInt().toString() : '';
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: qtyController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        hintText: "Or enter custom kg (e.g. 20) for multi-farmer split",
+                        prefixIcon: Icon(Icons.scale, size: 18),
+                        isDense: true,
+                      ),
+                      onChanged: (val) {
+                        setModalState(() {
+                          tempDesiredQty = double.tryParse(val.trim());
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 12),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text("In Stock Only", style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
@@ -840,8 +919,10 @@ class _HomeTabState extends State<HomeTab> {
                             _minRating = tempMinRating;
                             _inStockOnly = tempInStockOnly;
                             _organicOnly = tempOrganicOnly;
+                            _desiredQuantity = tempDesiredQty;
                           });
                           Navigator.pop(ctx);
+                          _loadQuantityFulfillment();
                         },
                         child: const Text("Apply Filters", style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                       ),
@@ -942,11 +1023,157 @@ class _HomeTabState extends State<HomeTab> {
     );
   }
 
+  Widget _buildQuantityFulfillmentSection() {
+    if (_desiredQuantity == null || _desiredQuantity! <= 0) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          "Smart Fulfillment for ${_desiredQuantity!.toStringAsFixed(0)} kg",
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.lightGreenPrimary),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          "Cost-optimal single-farmer & multi-farmer split combinations based on live availability:",
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 10),
+        if (_isLoadingFulfillment)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_quantityFulfillmentRecs.isEmpty)
+          const Text("No matching farmer combinations found for this quantity.", style: TextStyle(color: Colors.grey))
+        else
+          ..._quantityFulfillmentRecs.map((cropRec) {
+            final cropName = cropRec['crop_name']?.toString() ?? 'Produce';
+            final options = (cropRec['options'] as List<dynamic>? ?? [])
+                .map((o) => Map<String, dynamic>.from(o as Map))
+                .toList();
+            return Card(
+              margin: const EdgeInsets.only(bottom: 14),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              color: Colors.white,
+              elevation: 2,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "$cropName • Target ${_desiredQuantity!.toStringAsFixed(0)} kg",
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.text),
+                    ),
+                    const SizedBox(height: 10),
+                    ...options.map((opt) {
+                      final farmers = (opt['farmers'] as List<dynamic>? ?? [])
+                          .map((f) => Map<String, dynamic>.from(f as Map))
+                          .toList();
+                      final isBest = opt['is_best_price'] == true;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: isBest ? const Color(0xFFE8F5E9) : AppColors.creamSurface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isBest ? AppColors.lightGreenPrimary : AppColors.creamBorder,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    opt['label']?.toString() ?? 'Fulfillment Option',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                ),
+                                if (isBest)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.lightGreenPrimary,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text("BEST PRICE", style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ...farmers.map((f) => Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 2),
+                                  child: Text(
+                                    "• ${f['take_quantity']} ${f['unit']} from ${f['farmer_name']} @ ₹${f['price_per_unit']}/${f['unit']} = ₹${f['subtotal']} (Avail: ${f['available_quantity']} ${f['unit']})",
+                                    style: const TextStyle(fontSize: 12, color: Colors.black87),
+                                  ),
+                                )),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  "Total: ${opt['total_quantity']} kg • ₹${opt['total_cost']} (Avg ₹${opt['avg_price_per_kg']}/kg)",
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF1B5E20)),
+                                ),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.lightGreenPrimary,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    for (final f in farmers) {
+                                      final take = (f['take_quantity'] as num?)?.toInt() ?? 1;
+                                      final pName = '${f['title'] ?? f['crop_name']} (${f['farmer_name'] ?? 'Farmer'})';
+                                      _customerState.updateQuantity(
+                                        pName,
+                                        (f['price_per_unit'] as num?)?.toDouble() ?? 30.0,
+                                        "₹${f['price_per_unit']}/${f['unit'] ?? 'kg'}",
+                                        (f['image_url'] ?? '').toString(),
+                                        (f['farmer_name'] ?? 'Direct Farmer').toString(),
+                                        take > 0 ? take : 1,
+                                      );
+                                    }
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text("Added ${opt['total_quantity']} kg ($cropName) split to cart!"),
+                                        backgroundColor: AppColors.lightGreenPrimary,
+                                      ),
+                                    );
+                                  },
+                                  child: const Text("Add Split to Cart", style: TextStyle(fontSize: 11.5)),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            );
+          }),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
   Widget _buildIndividualCustomerView(List<Map<String, dynamic>> products) {
     final bool prioritizeResults = searchQuery.trim().isNotEmpty || _hasActiveFilters;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_desiredQuantity != null && _desiredQuantity! > 0) _buildQuantityFulfillmentSection(),
         if (prioritizeResults) ...[
           _buildProduceListSection(products),
           const SizedBox(height: 25),

@@ -32,6 +32,8 @@ class _PersonaChatScreenState extends State<PersonaChatScreen> {
 
   final TextEditingController _msgController = TextEditingController();
   late String _selectedChannel;
+  String? _selectedOrderId;
+  List<Map<String, dynamic>> _orderThreads = [];
   List<Map<String, dynamic>> _messages = [];
   bool _isLoading = true;
   bool _isSending = false;
@@ -67,7 +69,25 @@ class _PersonaChatScreenState extends State<PersonaChatScreen> {
   void initState() {
     super.initState();
     _selectedChannel = _allowedChannels.first['id']!;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadMessages());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadOrderThreads();
+      _loadMessages();
+    });
+  }
+
+  Future<void> _loadOrderThreads() async {
+    try {
+      final res = await _dio.get('/orders');
+      if (res.statusCode == 200 && res.data is Map && res.data['orders'] is List && mounted) {
+        final raw = res.data['orders'] as List;
+        setState(() {
+          _orderThreads = raw
+              .whereType<Map>()
+              .map((o) => Map<String, dynamic>.from(o))
+              .toList();
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -94,6 +114,7 @@ class _PersonaChatScreenState extends State<PersonaChatScreen> {
       final res = await _dio.get('/messages', queryParameters: {
         'channel': _selectedChannel,
         'viewer_language': viewerLang,
+        if (_selectedOrderId != null) 'order_id': _selectedOrderId,
       });
       if (res.statusCode == 200 && res.data != null && mounted) {
         final list = List<Map<String, dynamic>>.from(
@@ -127,6 +148,7 @@ class _PersonaChatScreenState extends State<PersonaChatScreen> {
         'recipient_persona': _recipientForChannel(_selectedChannel),
         'text': text,
         'sender_language': senderLang,
+        if (_selectedOrderId != null) 'order_id': _selectedOrderId,
       });
       await _loadMessages();
     } catch (e) {
@@ -201,6 +223,46 @@ class _PersonaChatScreenState extends State<PersonaChatScreen> {
               },
             ),
           ),
+          if (_orderThreads.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              color: Colors.green.shade50,
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String?>(
+                  isExpanded: true,
+                  value: _selectedOrderId,
+                  hint: const Text("All / General Channel Messages", style: TextStyle(fontSize: 12.5)),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text("All / General Channel", style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ),
+                    ..._orderThreads.map((o) {
+                      final oid = (o['order_id'] ?? '').toString();
+                      final crop = (o['crop_name'] ?? 'Produce').toString();
+                      final farmer = (o['farmer_name'] ?? 'Farmer').toString();
+                      final cust = (o['customer_name'] ?? 'Customer').toString();
+                      final drv = (o['driver_name'] ?? '').toString();
+                      final partyInfo = drv.isNotEmpty
+                          ? "Farmer: $farmer • Driver: $drv • Customer: $cust"
+                          : "Farmer: $farmer • Customer: $cust";
+                      return DropdownMenuItem<String?>(
+                        value: oid,
+                        child: Text(
+                          "Order #$oid • $crop ($partyInfo)",
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      );
+                    }),
+                  ],
+                  onChanged: (val) {
+                    setState(() => _selectedOrderId = val);
+                    _loadMessages();
+                  },
+                ),
+              ),
+            ),
           const Divider(height: 1),
 
           // Messages

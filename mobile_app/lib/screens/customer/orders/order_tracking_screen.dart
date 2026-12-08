@@ -172,6 +172,13 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         "Delivery Address: ${order.address}",
                         style: const TextStyle(fontSize: 13, color: Colors.black87),
                       ),
+                      if (order.deliveryOtp != null && order.deliveryOtp!.isNotEmpty && step < 3) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          "Delivery OTP (share with Delivery Partner): ${order.deliveryOtp}",
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.deepOrange.shade700),
+                        ),
+                      ],
                     ],
                   ),
                 ),
