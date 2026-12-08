@@ -697,6 +697,22 @@ class RecommendationPredictor:
         self.catalog = pd.concat([new_df, self.catalog], ignore_index=True)
         return {"status": "success", "listing_id": listing_dict.get("id")}
 
+    def update_listing_stock(self, listing_id_or_crop: str, new_qty: float):
+        """Sync live stock quantity changes from orders/cancellations into predictor.catalog."""
+        if self.catalog is None or self.catalog.empty:
+            return
+        key = str(listing_id_or_crop).strip()
+        mask = self.catalog["listing_id"].astype(str) == key
+        if not mask.any() and "crop_name" in self.catalog.columns:
+            mask = self.catalog["crop_name"].astype(str).str.lower() == key.lower()
+        if mask.any():
+            qty_val = max(0.0, float(new_qty))
+            if "quantity" in self.catalog.columns:
+                self.catalog.loc[mask, "quantity"] = qty_val
+            if "available_quantity" in self.catalog.columns:
+                self.catalog.loc[mask, "available_quantity"] = qty_val
+            self.catalog.loc[mask, "status"] = "AVAILABLE" if qty_val > 0 else "OUT_OF_STOCK"
+
     def recommend_similar_listings(self, listing_id: str, top_k: int = 5):
         """Find similar listings (used by ml/api/main.py)"""
         return self.get_replacement_listings(listing_id, top_k=top_k)

@@ -490,81 +490,160 @@ class _JobBoardTabState extends State<JobBoardTab> {
 // ----------------------------------------------------
 // Tab 2: Active Delivery Trip
 // ----------------------------------------------------
-class ActiveDeliveryTab extends StatelessWidget {
+class ActiveDeliveryTab extends StatefulWidget {
   const ActiveDeliveryTab({super.key});
+
+  @override
+  State<ActiveDeliveryTab> createState() => _ActiveDeliveryTabState();
+}
+
+class _ActiveDeliveryTabState extends State<ActiveDeliveryTab> {
+  List<PlatformOrder> _backendInTransit = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchInTransit();
+  }
+
+  Future<void> _fetchInTransit() async {
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+      final res = await dio.get('${AppConfig.baseUrl}/orders');
+      if (res.statusCode == 200 && res.data is Map && res.data['orders'] is List) {
+        final raw = res.data['orders'] as List;
+        final mapped = raw
+            .where((o) => o is Map && o['status']?.toString().toUpperCase() == 'IN_TRANSIT')
+            .map<PlatformOrder>((o) {
+          final total = (o['total_amount'] as num?)?.toDouble() ?? 0.0;
+          final cropName = o['crop_name']?.toString() ?? 'Fresh Produce';
+          return PlatformOrder(
+            orderId: o['order_id']?.toString() ?? 'ORD-LIVE',
+            customerId: o['buyer_id']?.toString() ?? '',
+            customerName: o['customer_name']?.toString() ?? 'Customer',
+            customerEmail: '',
+            deliveryAddress: o['delivery_address']?.toString() ?? 'Bengaluru',
+            paymentMethod: o['payment_method']?.toString() ?? 'RAZORPAY',
+            items: [
+              PlatformOrderItem(
+                id: o['listing_id']?.toString() ?? cropName,
+                cropName: cropName,
+                title: cropName,
+                quantity: (o['quantity'] as num?)?.toDouble() ?? 1.0,
+                pricePerKg: (o['unit_price'] as num?)?.toDouble() ?? 30.0,
+                farmerName: o['farmer_name']?.toString() ?? 'Cluster Farm',
+                imageUrl: '',
+              ),
+            ],
+            totalAmount: total,
+            farmerPayout: total * 0.68,
+            aggregatorShare: total * 0.10,
+            deliveryPayout: (o['delivery_payout'] as num?)?.toDouble() ?? (total * 0.14),
+            platformFee: total * 0.08,
+            status: 'IN_TRANSIT',
+            createdAt: DateTime.now(),
+          );
+        }).toList();
+        if (mounted) setState(() => _backendInTransit = mapped);
+      }
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = PlatformState();
-    final inTransit = state.allOrders.where((o) => o.status == 'IN_TRANSIT').toList();
+    final localInTransit = state.allOrders.where((o) => o.status == 'IN_TRANSIT').toList();
+    final seenIds = localInTransit.map((o) => o.orderId).toSet();
+    final inTransit = [
+      ...localInTransit,
+      ..._backendInTransit.where((o) => !seenIds.contains(o.orderId)),
+    ];
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text("Active Delivery Route", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 5),
-          const Text("Mandya ➔ Bengaluru Highway Cold Chain Highway Route (85 km).", style: TextStyle(color: Colors.grey, fontSize: 13)),
-          const SizedBox(height: 15),
-
-          // Map Simulation Box
-          Container(
-            height: 180,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              color: Colors.green.shade50,
-              border: Border.all(color: Colors.green.shade200),
-            ),
-            child: Stack(
-              alignment: Alignment.center,
+    return RefreshIndicator(
+      onRefresh: _fetchInTransit,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Icon(Icons.local_shipping, size: 60, color: AppColors.primaryGreen),
-                Positioned(
-                  bottom: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-                    child: Text(
-                      inTransit.isNotEmpty ? "En Route: Order #${inTransit.first.orderId}" : "No Active Trip In Transit",
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                    ),
-                  ),
-                ),
+                const Text("Active Delivery Route", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                IconButton(onPressed: _fetchInTransit, icon: const Icon(Icons.refresh)),
               ],
             ),
-          ),
-          const SizedBox(height: 20),
+            const SizedBox(height: 5),
+            const Text("Mandya ➔ Bengaluru Highway Cold Chain Highway Route (85 km).", style: TextStyle(color: Colors.grey, fontSize: 13)),
+            const SizedBox(height: 15),
 
-          if (inTransit.isNotEmpty) ...[
-            Card(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text("Trip Order #${inTransit.first.orderId}", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                    const SizedBox(height: 6),
-                    Text("Customer: ${inTransit.first.customerName}"),
-                    Text("Destination: ${inTransit.first.deliveryAddress}"),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryGreen, foregroundColor: Colors.white),
-                      onPressed: () {
-                        state.updateOrderStatus(inTransit.first.orderId, 'DELIVERED');
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text("Order marked DELIVERED!"), backgroundColor: AppColors.primaryGreen),
-                        );
-                      },
-                      child: const Center(child: Text("Confirm Delivery & Handover")),
+            // Map Simulation Box
+            Container(
+              height: 180,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                color: Colors.green.shade50,
+                border: Border.all(color: Colors.green.shade200),
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  const Icon(Icons.local_shipping, size: 60, color: AppColors.primaryGreen),
+                  Positioned(
+                    bottom: 12,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                      child: Text(
+                        inTransit.isNotEmpty ? "En Route: Order #${inTransit.first.orderId}" : "No Active Trip In Transit",
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
+            const SizedBox(height: 20),
+
+            if (inTransit.isNotEmpty) ...[
+              Card(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text("Trip Order #${inTransit.first.orderId}", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      const SizedBox(height: 6),
+                      Text("Customer: ${inTransit.first.customerName}"),
+                      Text("Destination: ${inTransit.first.deliveryAddress}"),
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryGreen, foregroundColor: Colors.white),
+                        onPressed: () async {
+                          final oid = inTransit.first.orderId;
+                          state.updateOrderStatus(oid, 'DELIVERED');
+                          try {
+                            final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+                            await dio.patch('${AppConfig.baseUrl}/orders/$oid/status', data: {'status': 'DELIVERED'});
+                          } catch (_) {}
+                          await _fetchInTransit();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text("Order marked DELIVERED!"), backgroundColor: AppColors.primaryGreen),
+                            );
+                          }
+                        },
+                        child: const Center(child: Text("Confirm Delivery & Handover")),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

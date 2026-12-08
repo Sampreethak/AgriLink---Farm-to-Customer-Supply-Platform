@@ -1724,6 +1724,8 @@ def create_order(order: OrderCreate):
         listing["in_stock"] = new_qty > 0
         listing["status"] = "ACTIVE" if new_qty > 0 else "OUT_OF_STOCK"
         rds_update_listing_stock(listing, new_qty, listing["status"])
+        if predictor:
+            predictor.update_listing_stock(listing.get("id") or listing.get("crop_name"), new_qty)
     
     order_record = {
         "order_id": order_id,
@@ -2001,10 +2003,13 @@ def cancel_order(order_id: str):
     if listing_id and qty > 0:
         for l in MOCK_LISTINGS:
             if l.get("id") == listing_id or l.get("rds_id") == listing_id:
-                l["available_quantity"] = float(l.get("available_quantity", 0)) + qty
-                l["in_stock"] = l["available_quantity"] > 0
+                new_qty = float(l.get("available_quantity", 0)) + qty
+                l["available_quantity"] = new_qty
+                l["in_stock"] = new_qty > 0
                 l["status"] = "ACTIVE" if l["in_stock"] else "OUT_OF_STOCK"
-                rds_update_listing_stock(l)
+                rds_update_listing_stock(l, new_qty, l["status"])
+                if predictor:
+                    predictor.update_listing_stock(l.get("id") or l.get("crop_name"), new_qty)
                 break
 
     conn = get_rds_connection()

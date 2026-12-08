@@ -246,6 +246,11 @@ class CustomerState extends ChangeNotifier {
       }
     }
     notifyListeners();
+    if (delta > 0) {
+      RecommendationService()
+          .recordInteraction(customerId, name, "ADD_TO_CART")
+          .catchError((_) => false);
+    }
   }
 
   void setQuantity(
