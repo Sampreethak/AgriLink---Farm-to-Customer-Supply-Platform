@@ -183,6 +183,20 @@ class _JobBoardTabState extends State<JobBoardTab> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _updateOrderStatusEverywhere(String orderId, String newStatus, {String? driverName}) async {
+    for (final j in _backendJobs) {
+      if (j.orderId == orderId) {
+        j.status = newStatus;
+      }
+    }
+    _platformState.updateOrderStatus(orderId, newStatus, driverName: driverName);
+    if (mounted) setState(() {});
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+      await dio.patch('${AppConfig.baseUrl}/orders/$orderId/status', data: {'status': newStatus});
+    } catch (_) {}
+  }
+
   Future<void> _fetchBackendOrders() async {
     setState(() => _isLoadingJobs = true);
     try {
@@ -254,7 +268,7 @@ class _JobBoardTabState extends State<JobBoardTab> {
     final localJobs = _platformState.getDeliveryJobBoard();
     final seenIds = localJobs.map((j) => j.orderId).toSet();
     final liveJobs = [
-      ..._backendJobs.where((j) => !seenIds.contains(j.orderId)),
+      ..._backendJobs.where((j) => !seenIds.contains(j.orderId) && j.status != 'DELIVERED'),
       ...localJobs,
     ];
 
@@ -363,7 +377,11 @@ class _JobBoardTabState extends State<JobBoardTab> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                           onPressed: () {
-                            _platformState.updateOrderStatus(job.orderId, 'IN_TRANSIT', driverName: _platformState.currentUser.fullName);
+                            _updateOrderStatusEverywhere(
+                              job.orderId,
+                              'IN_TRANSIT',
+                              driverName: _platformState.currentUser.fullName,
+                            );
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 backgroundColor: AppColors.primaryGreen,
@@ -385,7 +403,7 @@ class _JobBoardTabState extends State<JobBoardTab> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                           onPressed: () {
-                            _platformState.updateOrderStatus(job.orderId, 'DELIVERED');
+                            _updateOrderStatusEverywhere(job.orderId, 'DELIVERED');
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 backgroundColor: Colors.green,

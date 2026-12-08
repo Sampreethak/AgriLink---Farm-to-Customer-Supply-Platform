@@ -1,5 +1,7 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../core/colors.dart';
+import '../../core/config.dart';
 import '../../services/customer_state.dart';
 import 'orders/order_tracking_screen.dart';
 
@@ -12,11 +14,54 @@ class OrdersTab extends StatefulWidget {
 
 class _OrdersTabState extends State<OrdersTab> {
   final CustomerState _customerState = CustomerState();
+  List<CustomerOrderModel> _backendOrders = [];
 
   @override
   void initState() {
     super.initState();
     _customerState.addListener(_onStateChange);
+    _fetchBackendOrders();
+  }
+
+  Future<void> _fetchBackendOrders() async {
+    try {
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
+      final res = await dio.get(
+        '${AppConfig.baseUrl}/orders',
+        queryParameters: {'buyer_id': _customerState.customerId},
+      );
+      if (res.statusCode == 200 && res.data is Map && res.data['orders'] is List) {
+        final raw = res.data['orders'] as List;
+        final mapped = raw.map<CustomerOrderModel>((o) {
+          final cropName = (o['crop_name'] ?? 'Fresh Produce').toString();
+          final qty = (o['quantity'] as num?)?.toInt() ?? 1;
+          final unitPrice = (o['unit_price'] as num?)?.toDouble() ?? 30.0;
+          final total = (o['total_amount'] as num?)?.toDouble() ?? (unitPrice * qty);
+          return CustomerOrderModel(
+            orderId: (o['order_id'] ?? 'ORD-LIVE').toString(),
+            items: [
+              CartItemModel(
+                id: (o['listing_id'] ?? cropName).toString(),
+                name: cropName,
+                priceNum: unitPrice,
+                priceStr: '₹${unitPrice.toStringAsFixed(0)}/kg',
+                imageUrl: '',
+                farmer: (o['farmer_name'] ?? 'Direct Producer').toString(),
+                qty: qty,
+              ),
+            ],
+            totalAmount: total,
+            date: (o['created_at'] ?? 'Recent').toString(),
+            status: (o['status'] ?? 'CONFIRMED').toString().replaceAll('_', ' '),
+            paymentMethod: (o['payment_method'] ?? 'RAZORPAY').toString(),
+            address: (o['delivery_address'] ?? 'Bengaluru').toString(),
+          );
+        }).toList();
+        if (mounted) {
+          setState(() => _backendOrders = mapped);
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -46,7 +91,12 @@ class _OrdersTabState extends State<OrdersTab> {
 
   @override
   Widget build(BuildContext context) {
-    final orders = _customerState.orders;
+    final localOrders = _customerState.orders;
+    final seenIds = _backendOrders.map((o) => o.orderId).toSet();
+    final orders = [
+      ..._backendOrders,
+      ...localOrders.where((o) => !seenIds.contains(o.orderId)),
+    ];
 
     return Scaffold(
       backgroundColor: const Color(0xFFFDFBF7),
@@ -55,6 +105,13 @@ class _OrdersTabState extends State<OrdersTab> {
         centerTitle: true,
         backgroundColor: const Color(0xFF2E7D32),
         elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh, color: Colors.white),
+            onPressed: _fetchBackendOrders,
+            tooltip: 'Refresh Orders',
+          ),
+        ],
       ),
       body: orders.isEmpty
           ? Center(
