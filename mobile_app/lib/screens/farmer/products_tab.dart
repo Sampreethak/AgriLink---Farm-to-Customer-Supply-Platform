@@ -198,6 +198,17 @@ class _ProductsTabState extends State<ProductsTab> {
         title: Text(_isLoading ? "My Products" : "My Products (${_products.length})"),
         centerTitle: true,
         actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AddProductScreen()),
+              );
+              _loadProducts();
+            },
+            icon: const Icon(Icons.add_circle_outline, color: Colors.white),
+            label: const Text("Add", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
           const PersonaLanguageSelector(persona: 'FARMER'),
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -380,6 +391,7 @@ class _ProductsTabState extends State<ProductsTab> {
                     },
                   ),
                 ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: Colors.green,
         onPressed: () async {
