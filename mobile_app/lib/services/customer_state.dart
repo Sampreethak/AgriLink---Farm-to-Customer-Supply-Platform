@@ -369,8 +369,9 @@ class CustomerState extends ChangeNotifier {
       connectTimeout: const Duration(seconds: 5),
     ));
     for (final item in itemsList) {
+      bool orderSyncedToBackend = false;
       try {
-        await dio.post('/orders', data: {
+        final res = await dio.post('/orders', data: {
           'buyer_id': customerId,
           'listing_id': int.tryParse(item.id) ?? item.id,
           'quantity': item.qty.toDouble(),
@@ -381,11 +382,14 @@ class CustomerState extends ChangeNotifier {
           'farmer_name': item.farmer,
           'unit_price': item.priceNum,
         });
+        orderSyncedToBackend = res.statusCode == 200;
       } catch (_) {}
-      try {
-        final targetId = item.id.isNotEmpty ? item.id : item.name;
-        await recService.recordInteraction(customerId, targetId, "PURCHASE");
-      } catch (_) {}
+      if (!orderSyncedToBackend) {
+        try {
+          final targetId = item.id.isNotEmpty ? item.id : item.name;
+          await recService.recordInteraction(customerId, targetId, "PURCHASE");
+        } catch (_) {}
+      }
     }
 
     _cart.clear();

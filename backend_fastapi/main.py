@@ -1380,10 +1380,27 @@ def get_discover_dashboard(buyer_id: str):
 @app.post("/api/v1/orders")
 def create_order(order: OrderCreate):
     import time
-    listing = next((l for l in MOCK_LISTINGS if str(l["id"]) == str(order.listing_id)), None)
+    listing = next((l for l in MOCK_LISTINGS if str(l.get("id")) == str(order.listing_id) or str(l.get("rds_id")) == str(order.listing_id)), None)
+    if not listing and order.crop_name:
+        c_low = order.crop_name.strip().lower()
+        listing = next(
+            (l for l in MOCK_LISTINGS
+             if str(l.get("title", "")).strip().lower() == c_low
+             or str(l.get("crop_name", "")).strip().lower() == c_low),
+            None,
+        )
     unit_price = order.unit_price if order.unit_price is not None else (listing["price_per_unit"] if listing else 30.0)
     total = round(unit_price * order.quantity, 2)
     order_id = f"ORD-SB-{int(time.time())}"
+
+    # Reduce available stock quantity on the farmer's listing (in-memory + AWS RDS)
+    if listing is not None:
+        current_qty = float(listing.get("available_quantity", 0) or 0)
+        new_qty = max(0.0, round(current_qty - float(order.quantity), 2))
+        listing["available_quantity"] = new_qty
+        listing["in_stock"] = new_qty > 0
+        listing["status"] = "ACTIVE" if new_qty > 0 else "OUT_OF_STOCK"
+        rds_update_listing_stock(listing, new_qty, listing["status"])
     
     order_record = {
         "order_id": order_id,
@@ -1477,6 +1494,7 @@ class CartItemPayload(BaseModel):
 
 class StatusUpdatePayload(BaseModel):
     status: str
+    driver_name: Optional[str] = None
 
 class StockUpdatePayload(BaseModel):
     stock_quantity: Optional[float] = None
@@ -1549,7 +1567,9 @@ def update_order_status(order_id: str, payload: StatusUpdatePayload):
     order = next((o for o in ACTIVE_ORDERS if o["order_id"] == order_id), None)
     if order:
         order["status"] = payload.status
-    return {"status": "success", "order_id": order_id, "new_status": payload.status}
+        if payload.driver_name:
+            order["driver_name"] = payload.driver_name
+    return {"status": "success", "order_id": order_id, "new_status": payload.status, "driver_name": payload.driver_name}
 
 @app.put("/api/v1/products/{product_id}")
 @app.put("/api/v1/listings/{product_id}")

@@ -252,81 +252,7 @@ class _HomeTabState extends State<HomeTab> {
         'farmer': p['farmer'] ?? p['farmer_name'] ?? 'Direct Producer',
       }).toList();
       setState(() {
-        _allProducts = [
-          ...customList,
-          {
-            "name": "Fresh Red Tomatoes (Nashik Special)",
-            "price": "₹28/kg",
-            "imageUrl": "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500&auto=format&fit=crop&q=80",
-            "category": "Vegetables",
-            "rating": "4.8",
-            "reviews": "42",
-            "farmer": "Ramesh Kumar"
-          },
-          {
-            "name": "Fresh Kolar Potato",
-            "price": "₹35/kg",
-            "imageUrl": "https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=500&auto=format&fit=crop&q=80",
-            "category": "Vegetables",
-            "rating": "4.5",
-            "reviews": "98",
-            "farmer": "Suresh Patel"
-          },
-          {
-            "name": "Organic Red Onions",
-            "price": "₹22.5/kg",
-            "imageUrl": "https://images.unsplash.com/photo-1618512496248-a07fe83aa8cf?w=500&auto=format&fit=crop&q=80",
-            "category": "Vegetables",
-            "rating": "4.6",
-            "reviews": "28",
-            "farmer": "Ramesh Kumar"
-          },
-          {
-            "name": "Shimla Royal Delicious Apples",
-            "price": "₹120/kg",
-            "imageUrl": "https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?w=500&auto=format&fit=crop&q=80",
-            "category": "Fruits",
-            "rating": "4.95",
-            "reviews": "65",
-            "farmer": "Anita Sharma"
-          },
-          {
-            "name": "Organic Himachal Honey",
-            "price": "₹380/kg",
-            "imageUrl": "https://images.unsplash.com/photo-1587049352846-4a222e784d38?w=500&auto=format&fit=crop&q=80",
-            "category": "Fruits",
-            "rating": "5.0",
-            "reviews": "31",
-            "farmer": "Anita Sharma"
-          },
-          {
-            "name": "Organic Basmati Rice 1121",
-            "price": "₹95/kg",
-            "imageUrl": "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=500&auto=format&fit=crop&q=80",
-            "category": "Grains",
-            "rating": "4.7",
-            "reviews": "38",
-            "farmer": "Vikram Singh"
-          },
-          {
-            "name": "Premium Sharbati Wheat",
-            "price": "₹42/kg",
-            "imageUrl": "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500&auto=format&fit=crop&q=80",
-            "category": "Grains",
-            "rating": "4.9",
-            "reviews": "56",
-            "farmer": "Suresh Patel"
-          },
-          {
-            "name": "Organic Tur Dal",
-            "price": "₹120/kg",
-            "imageUrl": "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500&auto=format&fit=crop&q=80",
-            "category": "Pulses",
-            "rating": "4.7",
-            "reviews": "76",
-            "farmer": "Suresh Patel"
-          },
-        ];
+        _allProducts = customList;
         _isLoadingProducts = false;
       });
     }
@@ -1174,35 +1100,35 @@ class _HomeTabState extends State<HomeTab> {
         // 🛒 SECTION 2: RECOMMENDATIONS (Buy Again, Recommended, Frequently Bought Together)
         // ---------------------------------------------------------------------
 
-        // 1. Buy Again
-        if (_buyAgainRecs.isNotEmpty || _allProducts.isNotEmpty) ...[
+        // 1. Buy Again (only shown from real order history)
+        if (_buyAgainRecs.isNotEmpty) ...[
           _buildMultiModelSection(
             title: "Buy Again",
             icon: Icons.replay_rounded,
             iconColor: AppColors.lightGreenPrimary,
-            items: _buyAgainRecs.isNotEmpty ? _buyAgainRecs : _allProducts.take(4).toList(),
+            items: _buyAgainRecs,
           ),
           const SizedBox(height: 25),
         ],
 
         // 2. Recommended For You (Collaborative Filtering)
-        if (_pickedForYouRecs.isNotEmpty || _allProducts.isNotEmpty) ...[
+        if (_pickedForYouRecs.isNotEmpty) ...[
           _buildMultiModelSection(
             title: "Recommended For You",
             icon: Icons.favorite_border,
             iconColor: const Color(0xFFC62828),
-            items: _pickedForYouRecs.isNotEmpty ? _pickedForYouRecs : _allProducts.skip(2).take(4).toList(),
+            items: _pickedForYouRecs,
           ),
           const SizedBox(height: 25),
         ],
 
         // 3. Frequently Bought Together (FP-Growth Association Rules)
-        if (_youMayAlsoWantRecs.isNotEmpty || _allProducts.isNotEmpty) ...[
+        if (_youMayAlsoWantRecs.isNotEmpty) ...[
           _buildMultiModelSection(
             title: "Frequently Bought Together",
             icon: Icons.shopping_bag_outlined,
             iconColor: AppColors.accentOrange,
-            items: _youMayAlsoWantRecs.isNotEmpty ? _youMayAlsoWantRecs : _allProducts.skip(4).take(4).toList(),
+            items: _youMayAlsoWantRecs,
           ),
           const SizedBox(height: 25),
         ],

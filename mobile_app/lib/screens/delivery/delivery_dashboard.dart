@@ -193,7 +193,13 @@ class _JobBoardTabState extends State<JobBoardTab> {
     if (mounted) setState(() {});
     try {
       final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 5)));
-      await dio.patch('${AppConfig.baseUrl}/orders/$orderId/status', data: {'status': newStatus});
+      await dio.patch(
+        '${AppConfig.baseUrl}/orders/$orderId/status',
+        data: {
+          'status': newStatus,
+          if (driverName != null && driverName.isNotEmpty) 'driver_name': driverName,
+        },
+      );
     } catch (_) {}
   }
 

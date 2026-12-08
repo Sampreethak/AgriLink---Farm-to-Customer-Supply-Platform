@@ -144,7 +144,7 @@ class _OrdersTabState extends State<OrdersTab> {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (_) => const OrderTrackingScreen(),
+                          builder: (_) => OrderTrackingScreen(order: order),
                         ),
                       );
                     },
