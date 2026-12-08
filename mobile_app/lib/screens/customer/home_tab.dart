@@ -1149,44 +1149,55 @@ class _HomeTabState extends State<HomeTab> {
                                   ),
                                 )),
                             const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  "Total: ${opt['total_quantity']} kg • ₹${opt['total_cost']} (Avg ₹${opt['avg_price_per_kg']}/kg)",
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF1B5E20)),
+                            Text(
+                              "Total: ${opt['total_quantity']} kg • ₹${opt['total_cost']} (Avg ₹${opt['avg_price_per_kg']}/kg)",
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF1B5E20)),
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                icon: const Icon(Icons.add_shopping_cart, size: 16),
+                                label: Text(
+                                  farmers.length > 1
+                                      ? "Add ${farmers.length}-Farmer Split to Cart"
+                                      : "Add ${opt['total_quantity']} kg to Cart",
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                                 ),
-                                ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.lightGreenPrimary,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                    minimumSize: Size.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  onPressed: () {
-                                    for (final f in farmers) {
-                                      final take = (f['take_quantity'] as num?)?.toInt() ?? 1;
-                                      final pName = '${f['title'] ?? f['crop_name']} (${f['farmer_name'] ?? 'Farmer'})';
-                                      _customerState.updateQuantity(
-                                        pName,
-                                        (f['price_per_unit'] as num?)?.toDouble() ?? 30.0,
-                                        "₹${f['price_per_unit']}/${f['unit'] ?? 'kg'}",
-                                        (f['image_url'] ?? '').toString(),
-                                        (f['farmer_name'] ?? 'Direct Farmer').toString(),
-                                        take > 0 ? take : 1,
-                                      );
-                                    }
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text("Added ${opt['total_quantity']} kg ($cropName) split to cart!"),
-                                        backgroundColor: AppColors.lightGreenPrimary,
-                                      ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.lightGreenPrimary,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  for (final f in farmers) {
+                                    final take = ((f['take_quantity'] as num?)?.toDouble() ?? 1.0).round();
+                                    final fCrop = (f['crop_name'] ?? cropName).toString();
+                                    final fFarmer = (f['farmer_name'] ?? 'Direct Farmer').toString();
+                                    final pName = '${f['title'] ?? fCrop} ($fFarmer)';
+                                    final img = _resolveProduceImage(
+                                      fCrop,
+                                      (f['image_url'] ?? '').toString(),
                                     );
-                                  },
-                                  child: const Text("Add Split to Cart", style: TextStyle(fontSize: 11.5)),
-                                ),
-                              ],
+                                    _customerState.updateQuantity(
+                                      pName,
+                                      (f['price_per_unit'] as num?)?.toDouble() ?? 30.0,
+                                      "₹${f['price_per_unit']}/${f['unit'] ?? 'kg'}",
+                                      img,
+                                      fFarmer,
+                                      take > 0 ? take : 1,
+                                    );
+                                  }
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text("Added ${opt['total_quantity']} kg ($cropName) to cart!"),
+                                      backgroundColor: AppColors.lightGreenPrimary,
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
                           ],
                         ),
