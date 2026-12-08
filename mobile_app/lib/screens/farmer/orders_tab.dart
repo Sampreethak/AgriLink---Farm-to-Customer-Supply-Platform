@@ -51,6 +51,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
         'status': o.status.toLowerCase(),
         'amount': o.farmerPayout.toStringAsFixed(0),
         'customer_name': '${o.customerName} (${o.deliveryAddress})',
+        'driver_name': o.assignedDriver ?? '',
         'item_count': o.items.length,
         'created_at': '${o.createdAt.day}/${o.createdAt.month}',
         'payout_label': '68% Direct Farmer Payout: ₹${o.farmerPayout.toStringAsFixed(0)}',
@@ -74,6 +75,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
             'status': rawStatus == 'paid' ? 'confirmed' : rawStatus,
             'amount': farmerShare.toStringAsFixed(0),
             'customer_name': '${m['customer_name'] ?? 'Customer'} (${m['delivery_address'] ?? 'Bengaluru'})',
+            'driver_name': (m['driver_name'] ?? '').toString(),
             'item_count': 1,
             'created_at': (m['created_at'] ?? 'Just now').toString(),
             'payout_label': '68% Direct Farmer Payout: ₹${farmerShare.toStringAsFixed(0)} (${m['crop_name'] ?? 'Produce'})',
@@ -224,8 +226,12 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           final orderId = order['id']?.toString() ?? 'ORD-98721';
           final amount = order['amount']?.toString() ?? '0';
           final customerName = order['customer_name']?.toString() ?? 'Customer';
+          final driverName = (order['driver_name'] ?? '').toString().trim();
           final itemCount = order['item_count']?.toString() ?? '1';
           final payoutLabel = order['payout_label'] ?? '68% Direct Farmer Payout: ₹$amount';
+          final deliveryInfo = driverName.isNotEmpty
+              ? (status.toLowerCase() == 'delivered' ? 'Delivered by: $driverName' : 'Delivery Partner: $driverName')
+              : 'Awaiting Delivery Partner';
 
           return Card(
             margin: const EdgeInsets.only(bottom: 15),
@@ -251,8 +257,19 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          "$customerName • $itemCount item${itemCount == '1' ? '' : 's'}",
+                          "To: $customerName • $itemCount item${itemCount == '1' ? '' : 's'}",
                           style: const TextStyle(color: Colors.grey, fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          deliveryInfo,
+                          style: TextStyle(
+                            color: driverName.isNotEmpty ? Colors.blue.shade700 : Colors.orange.shade700,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),

@@ -359,6 +359,7 @@ def init_rds_seeds():
         for s in seeds:
             rds_upsert_user_profile(s)
         rds_load_listings()
+        rds_load_orders()
         rds_load_messages()
     except Exception as e:
         print(f"[Startup RDS Seed Warning]: {e}")
@@ -727,19 +728,28 @@ def rds_save_order(order: dict) -> bool:
                 razorpay_payment_id VARCHAR(100),
                 delivery_address TEXT,
                 status VARCHAR(50) DEFAULT 'PAID',
+                customer_name VARCHAR(120),
+                farmer_name VARCHAR(120),
+                driver_name VARCHAR(120),
                 created_at TIMESTAMPTZ DEFAULT NOW()
             );
         """)
+        cur.execute("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_name VARCHAR(120);")
+        cur.execute("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS farmer_name VARCHAR(120);")
+        cur.execute("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS driver_name VARCHAR(120);")
+        raw_lid = order.get("listing_id")
+        int_lid = int(raw_lid) if str(raw_lid).isdigit() else 0
         cur.execute("""
             INSERT INTO public.orders (
                 order_id, buyer_id, listing_id, crop_name, quantity,
-                unit_price, total_amount, payment_method, razorpay_payment_id, delivery_address, status
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                unit_price, total_amount, payment_method, razorpay_payment_id,
+                delivery_address, status, customer_name, farmer_name, driver_name
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (order_id) DO NOTHING;
         """, (
             order.get("order_id"),
             order.get("buyer_id"),
-            order.get("listing_id"),
+            int_lid,
             order.get("crop_name"),
             order.get("quantity"),
             order.get("unit_price"),
@@ -747,7 +757,10 @@ def rds_save_order(order: dict) -> bool:
             order.get("payment_method", "RAZORPAY"),
             order.get("razorpay_payment_id"),
             order.get("delivery_address"),
-            order.get("status", "PAID")
+            order.get("status", "PAID"),
+            order.get("customer_name"),
+            order.get("farmer_name"),
+            order.get("driver_name"),
         ))
         conn.commit()
         cur.close()
@@ -761,6 +774,52 @@ def rds_save_order(order: dict) -> bool:
         except Exception:
             pass
         return False
+
+def rds_load_orders():
+    """Loads persisted orders from AWS RDS PostgreSQL public.orders into ACTIVE_ORDERS on startup."""
+    conn = get_rds_connection()
+    if not conn:
+        return
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT order_id, buyer_id, listing_id, crop_name, quantity, unit_price,
+                   total_amount, payment_method, delivery_address, status,
+                   customer_name, farmer_name, driver_name, created_at
+            FROM public.orders
+            ORDER BY created_at DESC
+            LIMIT 100;
+        """)
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        existing_ids = {o.get("order_id") for o in ACTIVE_ORDERS}
+        for r in rows:
+            oid = r[0]
+            if oid in existing_ids:
+                continue
+            total = float(r[6] or 0)
+            ACTIVE_ORDERS.append({
+                "order_id": oid,
+                "buyer_id": r[1] or "",
+                "listing_id": r[2] or 0,
+                "crop_name": r[3] or "Produce",
+                "quantity": float(r[4] or 1),
+                "unit_price": float(r[5] or 30),
+                "total_amount": total,
+                "delivery_payout": round(total * 0.14, 2),
+                "payment_method": r[7] or "RAZORPAY",
+                "delivery_address": r[8] or "Bengaluru",
+                "status": r[9] or "PAID",
+                "customer_name": r[10] or "Customer",
+                "farmer_name": r[11] or "Cluster Farm",
+                "driver_name": r[12] or "",
+                "created_at": r[13].strftime("%Y-%m-%d %H:%M") if r[13] else "Recent",
+            })
+            existing_ids.add(oid)
+        print(f"[RDS] Loaded {len(rows)} persisted orders from PostgreSQL.")
+    except Exception as e:
+        print(f"[RDS] Error loading orders: {e}")
 
 class ProfileSyncPayload(BaseModel):
     id: str
@@ -1633,6 +1692,19 @@ def update_order_status(order_id: str, payload: StatusUpdatePayload):
         order["status"] = payload.status
         if payload.driver_name:
             order["driver_name"] = payload.driver_name
+    conn = get_rds_connection()
+    if conn:
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE public.orders SET status = %s, driver_name = COALESCE(%s, driver_name) WHERE order_id = %s",
+                (payload.status, payload.driver_name, order_id),
+            )
+            conn.commit()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            print(f"[RDS] Error updating order status: {e}")
     return {"status": "success", "order_id": order_id, "new_status": payload.status, "driver_name": payload.driver_name}
 
 @app.put("/api/v1/products/{product_id}")
